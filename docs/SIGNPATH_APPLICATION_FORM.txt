@@ -5,10 +5,10 @@ Project Name
 Thesium
 
 Repository URL
-https://github.com/OWNER/REPONAME
+https://github.com/Jefed322/thesium
 
 Homepage URL
-https://github.com/OWNER/REPONAME
+https://github.com/Jefed322/thesium
 
 License
 MIT (LICENSE file in the repository root)
@@ -17,7 +17,10 @@ Short description
 Thesium is an open-source LaTeX editor with a source-mode IDE and a Word-like visual editing mode. It targets both LaTeX users and Word-style users who need bidirectional, lossless editing of .tex documents. Windows releases are built from the public GitHub repository using GitHub Actions on GitHub-hosted runners. The project is licensed under MIT.
 
 Is the project already released?
-Yes. Windows portable releases are published on the GitHub Releases page. The current release line is v6.0.0. Linux and macOS builds are produced by CI workflows.
+Pre-release stage. The public source repository and the v6.0.0 source tag are available; Windows portable artifacts are produced by GitHub Actions but are not yet attached as a GitHub Release because Authenticode signing is pending SignPath approval. Linux and macOS CI workflows are also present.
+
+Reputation
+Thesium was first published as a public repository on 2026-12-03 and is at an early stage. We do not yet have media coverage, public download statistics, or community discussions that would support a claim of broad adoption. The verifiable public record is the source repository (https://github.com/Jefed322/thesium), its public commit history and issue tracker, the v6.0.0 source tag (https://github.com/Jefed322/thesium/tree/v6.0.0), and the GitHub Actions workflows that build and test the Windows artifacts from source on GitHub-hosted runners. We are applying to the SignPath Foundation at this initial public-release stage so that Windows users receive signed artifacts from the start; we will publish release download statistics and community links as the project grows.
 
 What do you want to sign?
 The Windows portable release artifacts produced by GitHub Actions: Thesium.exe and the Windows portable ZIP package that contains it. No executable is manually built or uploaded from a local machine for release signing.
@@ -26,10 +29,10 @@ Build system
 GitHub Actions on GitHub-hosted windows-2022 runners. See .github/workflows/ci.yml and .github/workflows/release-signpath.yml in the repository.
 
 Code signing policy URL
-https://github.com/OWNER/REPONAME/blob/main/CODE_SIGNING_POLICY.md
+https://github.com/Jefed322/thesium/blob/main/CODE_SIGNING_POLICY.md
 
 Privacy policy URL
-https://github.com/OWNER/REPONAME/blob/main/PRIVACY.md
+https://github.com/Jefed322/thesium/blob/main/PRIVACY.md
 
 Team members and roles
 Repository maintainers listed in the public GitHub repository. A submitter starts the signing request from GitHub Actions; a different maintainer with two-factor authentication approves it. The release manager publishes only artifacts whose Authenticode signature was verified. See CODE_SIGNING_POLICY.md.
