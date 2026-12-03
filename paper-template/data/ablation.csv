@@ -1,0 +1,4 @@
+﻿configuration,latency_ms,fidelity_score,loss_count
+w/o source map,712,78.4,12
+w/o incremental reprojection,402,96.1,1
+full method,268,96.1,0

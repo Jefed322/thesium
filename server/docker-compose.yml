@@ -1,0 +1,15 @@
+services:
+  paperstudio-collab:
+    build: .
+    image: paperstudio-collab:5.0.0
+    container_name: paperstudio-collab
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./collab-data:/data
+    environment:
+      # 生产环境务必配置 token，并通过 TLS 反向代理对外暴露
+      PAPERSTUDIO_COLLAB_TOKENS: "${PAPERSTUDIO_COLLAB_TOKENS:-}"
+      PAPERSTUDIO_COLLAB_DATA: /data
+    command: ["python", "-m", "server.app", "--host", "0.0.0.0", "--port", "8787"]

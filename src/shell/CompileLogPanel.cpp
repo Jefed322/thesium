@@ -1,0 +1,176 @@
+#include "CompileLogPanel.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QComboBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QTabWidget>
+#include <QVBoxLayout>
+
+namespace paper {
+
+CompileLogPanel::CompileLogPanel(QWidget* parent) : QWidget(parent) {
+    setObjectName(QStringLiteral("compileLogPanel"));
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    m_summary = new QLabel(QStringLiteral("尚未编译"), this);
+    m_summary->setObjectName(QStringLiteral("compileLogSummary"));
+    root->addWidget(m_summary);
+
+    auto* toolbar = new QHBoxLayout();
+    toolbar->setContentsMargins(6, 2, 6, 2);
+    toolbar->setSpacing(6);
+    m_filter = new QComboBox(this);
+    m_filter->setObjectName(QStringLiteral("compileIssueFilter"));
+    m_filter->addItem(QStringLiteral("全部"), QStringLiteral("all"));
+    m_filter->addItem(QStringLiteral("仅错误"), QStringLiteral("error"));
+    m_filter->addItem(QStringLiteral("仅警告"), QStringLiteral("warning"));
+    m_search = new QLineEdit(this);
+    m_search->setObjectName(QStringLiteral("compileIssueSearch"));
+    m_search->setPlaceholderText(QStringLiteral("搜索问题（消息 / 文件 / 行号）"));
+    m_copyButton = new QPushButton(QStringLiteral("复制问题"), this);
+    m_copyButton->setObjectName(QStringLiteral("compileIssueCopy"));
+    m_gotoButton = new QPushButton(QStringLiteral("定位"), this);
+    m_gotoButton->setObjectName(QStringLiteral("compileIssueGoto"));
+    m_filterSummary = new QLabel(this);
+    m_filterSummary->setObjectName(QStringLiteral("compileIssueCount"));
+    toolbar->addWidget(m_filter);
+    toolbar->addWidget(m_search, 1);
+    toolbar->addWidget(m_gotoButton);
+    toolbar->addWidget(m_copyButton);
+    toolbar->addWidget(m_filterSummary);
+    root->addLayout(toolbar);
+
+    auto* tabs = new QTabWidget(this);
+    tabs->setObjectName(QStringLiteral("compileLogTabs"));
+    m_errors = new QListWidget(tabs);
+    m_errors->setObjectName(QStringLiteral("compileErrorList"));
+    m_errors->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_log = new QPlainTextEdit(tabs);
+    m_log->setObjectName(QStringLiteral("compileLogText"));
+    m_log->setReadOnly(true);
+    tabs->addTab(m_errors, QStringLiteral("问题"));
+    tabs->addTab(m_log, QStringLiteral("日志"));
+    root->addWidget(tabs);
+
+    connect(m_errors, &QListWidget::itemDoubleClicked,
+            this, &CompileLogPanel::onErrorDoubleClicked);
+    connect(m_filter, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &CompileLogPanel::refreshList);
+    connect(m_search, &QLineEdit::textChanged, this, &CompileLogPanel::refreshList);
+    connect(m_copyButton, &QPushButton::clicked, this, &CompileLogPanel::copySelected);
+    connect(m_gotoButton, &QPushButton::clicked, this, &CompileLogPanel::activateSelected);
+}
+
+void CompileLogPanel::setResult(const CompileResult& result, int lineOffset) {
+    m_ok = result.ok;
+    m_durationMs = result.durationMs;
+    m_lineOffset = lineOffset;
+    m_log->setPlainText(result.log);
+    m_rows.clear();
+    m_rows.reserve(result.errors.size());
+    for (const CompileError& error : result.errors) {
+        IssueRow row;
+        row.error = error.kind == QStringLiteral("error");
+        row.userLine = error.line - lineOffset;
+        row.file = error.file;
+        row.message = error.message;
+        m_rows.append(row);
+    }
+    refreshList();
+}
+
+void CompileLogPanel::refreshList() {
+    m_errors->clear();
+    const QString mode = m_filter->currentData().toString();
+    const QString needle = m_search->text().trimmed();
+    int shown = 0;
+    for (const IssueRow& row : m_rows) {
+        if (mode == QStringLiteral("error") && !row.error) continue;
+        if (mode == QStringLiteral("warning") && row.error) continue;
+        if (!needle.isEmpty()) {
+            const QString haystack = QStringLiteral("%1 %2 %3")
+                                         .arg(row.message, row.file,
+                                              QString::number(row.userLine));
+            if (!haystack.contains(needle, Qt::CaseInsensitive)) continue;
+        }
+        const QString location = row.userLine >= 1
+                                     ? QStringLiteral("第 %1 行").arg(row.userLine)
+                                     : QStringLiteral("日志行 %1").arg(row.userLine + m_lineOffset);
+        auto* item = new QListWidgetItem(
+            QStringLiteral("%1  %2  %3%4")
+                .arg(row.error ? QStringLiteral("×") : QStringLiteral("!"))
+                .arg(location, row.message,
+                     row.file.isEmpty() ? QString() : QStringLiteral("  [%1]").arg(row.file)));
+        item->setData(Qt::UserRole, row.userLine);
+        item->setToolTip(row.message);
+        m_errors->addItem(item);
+        ++shown;
+    }
+
+    int errors = 0;
+    int warnings = 0;
+    for (const IssueRow& row : m_rows) {
+        if (row.error) ++errors; else ++warnings;
+    }
+    m_summary->setText(QStringLiteral("%1 · %2 错误 · %3 警告 · %4 ms")
+                           .arg(m_ok ? QStringLiteral("编译成功") : QStringLiteral("编译失败"))
+                           .arg(errors).arg(warnings).arg(m_durationMs));
+    m_filterSummary->setText(QStringLiteral("显示 %1 / %2").arg(shown).arg(m_rows.size()));
+}
+
+void CompileLogPanel::clear() {
+    m_rows.clear();
+    m_errors->clear();
+    m_log->clear();
+    m_summary->setText(QStringLiteral("尚未编译"));
+    m_filterSummary->clear();
+    m_ok = false;
+    m_durationMs = 0;
+}
+
+int CompileLogPanel::visibleIssueCount() const { return m_errors->count(); }
+
+int CompileLogPanel::errorCount() const {
+    int count = 0;
+    for (const IssueRow& row : m_rows) if (row.error) ++count;
+    return count;
+}
+
+int CompileLogPanel::warningCount() const {
+    int count = 0;
+    for (const IssueRow& row : m_rows) if (!row.error) ++count;
+    return count;
+}
+
+void CompileLogPanel::onErrorDoubleClicked(QListWidgetItem* item) {
+    if (!item) return;
+    const int line = item->data(Qt::UserRole).toInt();
+    if (line >= 1) emit errorActivated(line);
+}
+
+void CompileLogPanel::activateSelected() {
+    auto* item = m_errors->currentItem();
+    if (!item) return;
+    const int line = item->data(Qt::UserRole).toInt();
+    if (line >= 1) emit errorActivated(line);
+}
+
+void CompileLogPanel::copySelected() {
+    QStringList lines;
+    for (auto* item : m_errors->selectedItems()) lines.append(item->text());
+    if (lines.isEmpty()) {
+        for (int i = 0; i < m_errors->count(); ++i) lines.append(m_errors->item(i)->text());
+    }
+    if (lines.isEmpty()) return;
+    QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+}
+
+} // namespace paper

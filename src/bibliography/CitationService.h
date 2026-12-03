@@ -1,0 +1,60 @@
+#pragma once
+
+#include "BibEntry.h"
+#include "LocalLibrary.h"
+
+#include <QHash>
+#include <QList>
+#include <QMap>
+#include <QString>
+#include <QStringList>
+#include <utility>
+
+namespace PaperStudio::Bib {
+
+struct CiteOccurrence {
+    QString command;
+    QStringList keys;
+    int start = 0;
+    int end = 0;
+    QString display() const;
+};
+
+struct HealthReport {
+    QList<CiteOccurrence> occurrences;
+    QMap<QString, QList<int>> missing;   // key -> 行号列表（1-based）
+    QStringList emptyCitations;          // \cite{} 等没有 key 的空引用
+    QStringList unreferenced;
+    bool ok() const { return missing.isEmpty() && emptyCitations.isEmpty(); }
+};
+
+namespace CitationService {
+
+QList<CiteOccurrence> scanCitations(const QString& source);
+/** 光标所在 cite 片段；不存在返回 nullptr。 */
+CiteOccurrence citationAt(const QString& source, int offset, bool* found = nullptr);
+HealthReport checkHealth(const QString& source, const LocalLibrary& library);
+/**
+ * 若 offset 落在 \begin{document} 之前的导言区，返回正文中的安全插入位置，
+ * 否则原样返回 offset。adjusted 指示是否发生了调整；找不到 document 环境
+ * 或被注释掉的 \begin{document} 时不做调整。
+ */
+int preambleSafeOffset(const QString& source, int offset, bool* adjusted = nullptr);
+/** 返回 {新源码, 新光标位置}；movedFromPreamble 指示引用是否被移出导言区。 */
+QPair<QString, int> insertCitation(const QString& source, int offset,
+                                   const QStringList& keys, const QString& command = QStringLiteral("cite"),
+                                   bool* movedFromPreamble = nullptr);
+QString formatLabel(const QList<BibEntry>& entries);
+
+/**
+ * 按引用格式计算全文引用显示标签。
+ * 返回 Hash：键为逗号连接的 cite key 组，值为 [1,2] 或 (作者, 年份) 等呈现文本。
+ */
+QHash<QString, QString> citationLabels(const QString& source,
+                                       const LocalLibrary& library,
+                                       const QString& styleId);
+/** 给定样式应使用的 LaTeX 引用命令：数字制 cite，著者-出版年制 citep。 */
+QString citationCommandForStyle(const QString& styleId);
+
+} // namespace CitationService
+} // namespace PaperStudio::Bib

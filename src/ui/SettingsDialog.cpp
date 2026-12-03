@@ -1,0 +1,432 @@
+#include "SettingsDialog.h"
+
+#include <QAbstractButton>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QTabWidget>
+#include <QVBoxLayout>
+
+namespace paper {
+
+namespace {
+
+struct SourceMeta {
+    const char* key;
+    const char* label;
+};
+
+const SourceMeta kSources[] = {
+    {"crossref", "Crossref"},
+    {"arxiv", "arXiv"},
+    {"openalex", "OpenAlex"},
+    {"pubmed", "PubMed"},
+};
+
+QLineEdit* lineEdit(QWidget* parent, const QString& text,
+                    const QString& placeholder = QString()) {
+    auto* edit = new QLineEdit(text, parent);
+    if (!placeholder.isEmpty()) edit->setPlaceholderText(placeholder);
+    return edit;
+}
+
+} // namespace
+
+SettingsDialog::SettingsDialog(const AppConfig& config, QWidget* parent)
+    : QDialog(parent) {
+    setWindowTitle(QStringLiteral("设置"));
+    resize(720, 720);
+
+    auto* root = new QVBoxLayout(this);
+    m_tabs = new QTabWidget(this);
+    m_tabs->addTab(createGeneralTab(config), QStringLiteral("常规"));
+    m_tabs->addTab(createSyncTab(config), QStringLiteral("同步后端"));
+    m_tabs->addTab(createCollaborationTab(config), QStringLiteral("协作"));
+    m_tabs->addTab(createUpdateTab(config), QStringLiteral("更新"));
+    root->addWidget(m_tabs);
+
+    m_buttonBox = new QDialogButtonBox(
+        QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults,
+        this);
+    root->addWidget(m_buttonBox);
+
+    connect(m_buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(m_buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(m_buttonBox, &QDialogButtonBox::clicked, this, [this](QAbstractButton* button) {
+        if (m_buttonBox->standardButton(button) == QDialogButtonBox::RestoreDefaults) {
+            restoreDefaults();
+        }
+    });
+}
+
+QWidget* SettingsDialog::createGeneralTab(const AppConfig& config) {
+    auto* page = new QWidget(this);
+    auto* form = new QFormLayout(page);
+
+    m_tectonicEdit = lineEdit(page, config.tectonicPath,
+                              QStringLiteral("留空则自动探测或使用 PATH"));
+    auto* tectonicRow = new QHBoxLayout;
+    tectonicRow->addWidget(m_tectonicEdit, 1);
+    auto* browseTectonic = new QPushButton(QStringLiteral("浏览…"), page);
+    tectonicRow->addWidget(browseTectonic);
+    form->addRow(QStringLiteral("Tectonic 路径"), tectonicRow);
+
+    m_pandocEdit = lineEdit(page, config.pandocPath,
+                            QStringLiteral("留空则使用随包 pandoc 或 PATH"));
+    auto* pandocRow = new QHBoxLayout;
+    pandocRow->addWidget(m_pandocEdit, 1);
+    auto* browsePandoc = new QPushButton(QStringLiteral("浏览…"), page);
+    pandocRow->addWidget(browsePandoc);
+    form->addRow(QStringLiteral("Pandoc 路径（Word 互转）"), pandocRow);
+
+    m_libraryEdit = lineEdit(page, config.libraryPath);
+    auto* libraryRow = new QHBoxLayout;
+    libraryRow->addWidget(m_libraryEdit, 1);
+    auto* browseLibrary = new QPushButton(QStringLiteral("浏览…"), page);
+    libraryRow->addWidget(browseLibrary);
+    form->addRow(QStringLiteral("本地文献库 (.bib)"), libraryRow);
+    form->addRow(new QLabel(QStringLiteral("以下设置仅影响全局库；项目库位于各项目 .paperstudio/ 目录"), page));
+
+    m_libraryScope = new QComboBox(page);
+    m_libraryScope->setObjectName(QStringLiteral("libraryScopeCombo"));
+    m_libraryScope->addItem(QStringLiteral("项目隔离（推荐）"),
+                            static_cast<int>(LibraryScopeMode::Project));
+    m_libraryScope->addItem(QStringLiteral("全局共享"),
+                            static_cast<int>(LibraryScopeMode::Global));
+    m_libraryScope->setCurrentIndex(
+        m_libraryScope->findData(static_cast<int>(config.libraryScope)));
+    form->addRow(QStringLiteral("文献库作用域"), m_libraryScope);
+
+    m_autoSave = new QCheckBox(QStringLiteral("启用定时自动保存（崩溃恢复）"), page);
+    m_autoSave->setChecked(config.autoSaveEnabled);
+    form->addRow(QStringLiteral("自动保存"), m_autoSave);
+
+    m_autoSaveInterval = new QSpinBox(page);
+    m_autoSaveInterval->setRange(10, 3600);
+    m_autoSaveInterval->setSuffix(QStringLiteral(" 秒"));
+    m_autoSaveInterval->setValue(config.autoSaveIntervalSec);
+    form->addRow(QStringLiteral("自动保存间隔"), m_autoSaveInterval);
+
+    m_cacheTtl = new QSpinBox(page);
+    m_cacheTtl->setRange(0, 168);
+    m_cacheTtl->setSuffix(QStringLiteral(" 小时"));
+    m_cacheTtl->setValue(config.cacheTtlHours);
+    form->addRow(QStringLiteral("在线检索缓存"), m_cacheTtl);
+
+    m_compileTimeout = new QSpinBox(page);
+    m_compileTimeout->setRange(30, 1800);
+    m_compileTimeout->setSuffix(QStringLiteral(" 秒"));
+    m_compileTimeout->setValue(config.compileTimeoutSec);
+    form->addRow(QStringLiteral("编译超时"), m_compileTimeout);
+
+    auto* sourceGroup = new QGroupBox(QStringLiteral("在线数据源"), page);
+    auto* sourceLayout = new QHBoxLayout(sourceGroup);
+    for (int i = 0; i < 4; ++i) {
+        m_sources[i] = new QCheckBox(QString::fromUtf8(kSources[i].label), sourceGroup);
+        m_sources[i]->setChecked(config.enabledSources.contains(
+            QString::fromUtf8(kSources[i].key)));
+        sourceLayout->addWidget(m_sources[i]);
+    }
+    form->addRow(sourceGroup);
+
+    connect(browseTectonic, &QPushButton::clicked, this, &SettingsDialog::browseTectonic);
+    connect(browsePandoc, &QPushButton::clicked, this, &SettingsDialog::browsePandoc);
+    connect(browseLibrary, &QPushButton::clicked, this, &SettingsDialog::browseLibrary);
+    return page;
+}
+
+QWidget* SettingsDialog::createSyncTab(const AppConfig& config) {
+    auto* page = new QWidget(this);
+    auto* root = new QVBoxLayout(page);
+    auto* form = new QFormLayout;
+
+    m_syncBackend = new QComboBox(page);
+    m_syncBackend->addItem(QStringLiteral("本地目录"), QStringLiteral("local"));
+    m_syncBackend->addItem(QStringLiteral("WebDAV"), QStringLiteral("webdav"));
+    m_syncBackend->addItem(QStringLiteral("Amazon S3 / 兼容对象存储"), QStringLiteral("s3"));
+    m_syncBackend->setCurrentIndex(m_syncBackend->findData(config.syncBackend));
+    form->addRow(QStringLiteral("后端类型"), m_syncBackend);
+
+    m_syncTimeout = new QSpinBox(page);
+    m_syncTimeout->setRange(5, 120);
+    m_syncTimeout->setSuffix(QStringLiteral(" 秒"));
+    m_syncTimeout->setValue(qBound(5, config.syncTimeoutMs / 1000, 120));
+    form->addRow(QStringLiteral("请求超时"), m_syncTimeout);
+
+    m_syncPages = new QStackedWidget(page);
+
+    auto* localPage = new QWidget(m_syncPages);
+    auto* localForm = new QFormLayout(localPage);
+    m_syncRootEdit = lineEdit(localPage, config.syncRootDir);
+    auto* syncRow = new QHBoxLayout;
+    syncRow->addWidget(m_syncRootEdit, 1);
+    auto* browseSync = new QPushButton(QStringLiteral("浏览…"), localPage);
+    syncRow->addWidget(browseSync);
+    localForm->addRow(QStringLiteral("同步目录"), syncRow);
+    localForm->addRow(new QLabel(QStringLiteral("目录中的文件与 .paper-sync-state.json 共同构成远端状态。"), localPage));
+    m_syncPages->addWidget(localPage);
+
+    auto* davPage = new QWidget(m_syncPages);
+    auto* davForm = new QFormLayout(davPage);
+    m_webdavUrl = lineEdit(davPage, config.webdavUrl,
+                           QStringLiteral("https://host/remote.php/dav/files/user/PaperStudio"));
+    m_webdavUser = lineEdit(davPage, config.webdavUsername);
+    m_webdavPass = lineEdit(davPage, config.webdavPassword);
+    m_webdavPass->setEchoMode(QLineEdit::Password);
+    m_webdavToken = lineEdit(davPage, config.webdavBearerToken);
+    m_webdavToken->setEchoMode(QLineEdit::Password);
+    m_webdavIgnoreSsl = new QCheckBox(QStringLiteral("忽略 TLS 证书错误（仅测试环境）"), davPage);
+    m_webdavIgnoreSsl->setChecked(config.webdavIgnoreSslErrors);
+    davForm->addRow(QStringLiteral("服务 URL"), m_webdavUrl);
+    davForm->addRow(QStringLiteral("用户名"), m_webdavUser);
+    davForm->addRow(QStringLiteral("密码"), m_webdavPass);
+    davForm->addRow(new QLabel(QStringLiteral("密码可用环境变量 PAPERSTUDIO_WEBDAV_PASSWORD 覆盖。"), davPage));
+    davForm->addRow(QStringLiteral("Bearer Token"), m_webdavToken);
+    davForm->addRow(m_webdavIgnoreSsl);
+    m_syncPages->addWidget(davPage);
+
+    auto* s3Page = new QWidget(m_syncPages);
+    auto* s3Form = new QFormLayout(s3Page);
+    m_s3Endpoint = lineEdit(s3Page, config.s3Endpoint, QStringLiteral("http://127.0.0.1:9000"));
+    m_s3Region = lineEdit(s3Page, config.s3Region);
+    m_s3Bucket = lineEdit(s3Page, config.s3Bucket);
+    m_s3AccessKey = lineEdit(s3Page, config.s3AccessKey);
+    m_s3SecretKey = lineEdit(s3Page, config.s3SecretKey);
+    m_s3SecretKey->setEchoMode(QLineEdit::Password);
+    m_s3SessionToken = lineEdit(s3Page, config.s3SessionToken);
+    m_s3SessionToken->setEchoMode(QLineEdit::Password);
+    m_s3Prefix = lineEdit(s3Page, config.s3Prefix, QStringLiteral("PaperStudio/"));
+    m_s3PathStyle = new QCheckBox(QStringLiteral("使用 path-style 寻址（MinIO/自定义端点推荐）"), s3Page);
+    m_s3PathStyle->setChecked(config.s3UsePathStyle);
+    m_s3IgnoreSsl = new QCheckBox(QStringLiteral("忽略 TLS 证书错误（仅测试环境）"), s3Page);
+    m_s3IgnoreSsl->setChecked(config.s3IgnoreSslErrors);
+    s3Form->addRow(QStringLiteral("Endpoint"), m_s3Endpoint);
+    s3Form->addRow(QStringLiteral("Region"), m_s3Region);
+    s3Form->addRow(QStringLiteral("Bucket"), m_s3Bucket);
+    s3Form->addRow(QStringLiteral("Access Key"), m_s3AccessKey);
+    s3Form->addRow(QStringLiteral("Secret Key"), m_s3SecretKey);
+    s3Form->addRow(new QLabel(QStringLiteral("密钥可用环境变量 PAPERSTUDIO_S3_SECRET_KEY 覆盖。"), s3Page));
+    s3Form->addRow(QStringLiteral("Session Token"), m_s3SessionToken);
+    s3Form->addRow(QStringLiteral("Key 前缀"), m_s3Prefix);
+    s3Form->addRow(m_s3PathStyle);
+    s3Form->addRow(m_s3IgnoreSsl);
+    m_syncPages->addWidget(s3Page);
+
+    onSyncBackendChanged(m_syncBackend->currentIndex());
+    root->addLayout(form);
+    root->addWidget(m_syncPages, 1);
+
+    connect(browseSync, &QPushButton::clicked, this, &SettingsDialog::browseSyncRoot);
+    connect(m_syncBackend, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &SettingsDialog::onSyncBackendChanged);
+    return page;
+}
+
+QWidget* SettingsDialog::createCollaborationTab(const AppConfig& config) {
+    auto* page = new QWidget(this);
+    auto* form = new QFormLayout(page);
+
+    m_collabEnabled = new QCheckBox(QStringLiteral("启用实时协作（CRDT）"), page);
+    m_collabEnabled->setChecked(config.collaborationEnabled);
+    form->addRow(m_collabEnabled);
+
+    m_collabUrl = lineEdit(page, config.collaborationUrl,
+                           QStringLiteral("https://collab.example.com"));
+    m_collabToken = lineEdit(page, config.collaborationToken);
+    m_collabToken->setEchoMode(QLineEdit::Password);
+    m_collabUserId = lineEdit(page, config.collaborationUserId);
+    m_collabDisplayName = lineEdit(page, config.collaborationDisplayName);
+    m_collabColor = lineEdit(page, config.collaborationColor);
+    m_collabPoll = new QSpinBox(page);
+    m_collabPoll->setRange(1, 60);
+    m_collabPoll->setSuffix(QStringLiteral(" 秒"));
+    m_collabPoll->setValue(qBound(1, config.collaborationPollSec, 60));
+    m_collabIgnoreSsl = new QCheckBox(QStringLiteral("忽略 TLS 证书错误（仅测试环境）"), page);
+    m_collabIgnoreSsl->setChecked(config.collaborationIgnoreSslErrors);
+    m_collabRealtime = new QCheckBox(QStringLiteral("WebSocket 实时协作（关闭则退回 HTTP 轮询）"), page);
+    m_collabRealtime->setChecked(config.collaborationRealtime);
+
+    form->addRow(QStringLiteral("服务地址"), m_collabUrl);
+    form->addRow(QStringLiteral("访问令牌"), m_collabToken);
+    form->addRow(new QLabel(QStringLiteral("令牌可用环境变量 PAPERSTUDIO_COLLAB_TOKEN 覆盖。"), page));
+    form->addRow(QStringLiteral("用户 ID"), m_collabUserId);
+    form->addRow(QStringLiteral("显示名"), m_collabDisplayName);
+    form->addRow(QStringLiteral("光标颜色 (#RRGGBB)"), m_collabColor);
+    form->addRow(QStringLiteral("轮询间隔"), m_collabPoll);
+    form->addRow(m_collabIgnoreSsl);
+    form->addRow(m_collabRealtime);
+    form->addRow(new QLabel(
+        QStringLiteral("协作基于 RGA 序列 CRDT：本地编辑回写源码，远端操作经变换后套用到同一份 LaTeX 源码。"), page));
+    return page;
+}
+
+QWidget* SettingsDialog::createUpdateTab(const AppConfig& config) {
+    auto* page = new QWidget(this);
+    auto* form = new QFormLayout(page);
+
+    m_autoUpdate = new QCheckBox(QStringLiteral("启动时自动检查更新"), page);
+    m_autoUpdate->setChecked(config.autoUpdateEnabled);
+    form->addRow(m_autoUpdate);
+
+    m_updateManifestUrl = lineEdit(page, config.updateManifestUrl,
+                                   QStringLiteral("https://example.com/paperstudio/update-manifest.json"));
+    m_updateCheckHours = new QSpinBox(page);
+    m_updateCheckHours->setRange(1, 720);
+    m_updateCheckHours->setSuffix(QStringLiteral(" 小时"));
+    m_updateCheckHours->setValue(qBound(1, config.updateCheckHours, 720));
+    form->addRow(QStringLiteral("更新清单 URL"), m_updateManifestUrl);
+    form->addRow(QStringLiteral("检查间隔"), m_updateCheckHours);
+    form->addRow(new QLabel(
+        QStringLiteral("清单为 JSON，含 version/downloadUrl/sha256/size；下载后会校验 SHA-256 再交给安装器。"), page));
+    return page;
+}
+
+AppConfig SettingsDialog::config() const {
+    AppConfig result;
+    result.tectonicPath = m_tectonicEdit->text().trimmed();
+    result.pandocPath = m_pandocEdit->text().trimmed();
+    result.libraryPath = m_libraryEdit->text().trimmed();
+    for (int i = 0; i < 4; ++i) {
+        if (m_sources[i] && m_sources[i]->isChecked()) {
+            result.enabledSources << QString::fromUtf8(kSources[i].key);
+        }
+    }
+    result.cacheTtlHours = m_cacheTtl->value();
+    result.compileTimeoutSec = m_compileTimeout->value();
+    result.libraryScope = m_libraryScope->currentData().toInt()
+                              == static_cast<int>(LibraryScopeMode::Global)
+                              ? LibraryScopeMode::Global : LibraryScopeMode::Project;
+    result.autoSaveEnabled = m_autoSave->isChecked();
+    result.autoSaveIntervalSec = m_autoSaveInterval->value();
+
+    result.syncBackend = m_syncBackend->currentData().toString();
+    result.syncTimeoutMs = m_syncTimeout->value() * 1000;
+    result.syncRootDir = m_syncRootEdit->text().trimmed();
+    result.webdavUrl = m_webdavUrl->text().trimmed();
+    result.webdavUsername = m_webdavUser->text().trimmed();
+    result.webdavPassword = m_webdavPass->text();
+    result.webdavBearerToken = m_webdavToken->text().trimmed();
+    result.webdavIgnoreSslErrors = m_webdavIgnoreSsl->isChecked();
+    result.s3Endpoint = m_s3Endpoint->text().trimmed();
+    result.s3Region = m_s3Region->text().trimmed();
+    result.s3Bucket = m_s3Bucket->text().trimmed();
+    result.s3AccessKey = m_s3AccessKey->text().trimmed();
+    result.s3SecretKey = m_s3SecretKey->text();
+    result.s3SessionToken = m_s3SessionToken->text();
+    result.s3Prefix = m_s3Prefix->text().trimmed();
+    result.s3UsePathStyle = m_s3PathStyle->isChecked();
+    result.s3IgnoreSslErrors = m_s3IgnoreSsl->isChecked();
+
+    result.collaborationEnabled = m_collabEnabled->isChecked();
+    result.collaborationUrl = m_collabUrl->text().trimmed();
+    result.collaborationToken = m_collabToken->text().trimmed();
+    result.collaborationUserId = m_collabUserId->text().trimmed();
+    result.collaborationDisplayName = m_collabDisplayName->text().trimmed();
+    result.collaborationColor = m_collabColor->text().trimmed();
+    result.collaborationPollSec = m_collabPoll->value();
+    result.collaborationIgnoreSslErrors = m_collabIgnoreSsl->isChecked();
+    result.collaborationRealtime = m_collabRealtime->isChecked();
+
+    result.autoUpdateEnabled = m_autoUpdate->isChecked();
+    result.updateManifestUrl = m_updateManifestUrl->text().trimmed();
+    result.updateCheckHours = m_updateCheckHours->value();
+    return result;
+}
+
+void SettingsDialog::onSyncBackendChanged(int index) {
+    if (!m_syncBackend || !m_syncPages) return;
+    const QString backend = m_syncBackend->itemData(index).toString();
+    if (backend == QStringLiteral("webdav")) m_syncPages->setCurrentIndex(1);
+    else if (backend == QStringLiteral("s3")) m_syncPages->setCurrentIndex(2);
+    else m_syncPages->setCurrentIndex(0);
+}
+
+void SettingsDialog::browseTectonic() {
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择 Tectonic 可执行文件"), m_tectonicEdit->text(),
+        QStringLiteral("可执行文件 (*.exe);;所有文件 (*.*)"));
+    if (!path.isEmpty()) m_tectonicEdit->setText(path);
+}
+
+void SettingsDialog::browsePandoc() {
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择 Pandoc 可执行文件"), m_pandocEdit->text(),
+        QStringLiteral("可执行文件 (*.exe);;所有文件 (*.*)"));
+    if (!path.isEmpty()) m_pandocEdit->setText(path);
+}
+
+void SettingsDialog::browseLibrary() {
+    const QString path = QFileDialog::getSaveFileName(
+        this, QStringLiteral("选择本地文献库"), m_libraryEdit->text(),
+        QStringLiteral("BibTeX (*.bib);;所有文件 (*.*)"));
+    if (!path.isEmpty()) m_libraryEdit->setText(path);
+}
+
+void SettingsDialog::browseSyncRoot() {
+    const QString path = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择同步目录"), m_syncRootEdit->text());
+    if (!path.isEmpty()) m_syncRootEdit->setText(path);
+}
+
+void SettingsDialog::restoreDefaults() {
+    const AppConfig defaults = AppConfig::defaults();
+    m_tectonicEdit->setText(defaults.tectonicPath);
+    m_pandocEdit->setText(defaults.pandocPath);
+    m_libraryEdit->setText(defaults.libraryPath);
+    m_cacheTtl->setValue(defaults.cacheTtlHours);
+    m_compileTimeout->setValue(defaults.compileTimeoutSec);
+    m_libraryScope->setCurrentIndex(
+        m_libraryScope->findData(static_cast<int>(defaults.libraryScope)));
+    m_autoSave->setChecked(defaults.autoSaveEnabled);
+    m_autoSaveInterval->setValue(defaults.autoSaveIntervalSec);
+    for (int i = 0; i < 4; ++i) {
+        if (m_sources[i]) {
+            m_sources[i]->setChecked(defaults.enabledSources.contains(
+                QString::fromUtf8(kSources[i].key)));
+        }
+    }
+
+    m_syncBackend->setCurrentIndex(m_syncBackend->findData(defaults.syncBackend));
+    m_syncTimeout->setValue(qBound(5, defaults.syncTimeoutMs / 1000, 120));
+    m_syncRootEdit->setText(defaults.syncRootDir);
+    m_webdavUrl->setText(defaults.webdavUrl);
+    m_webdavUser->setText(defaults.webdavUsername);
+    m_webdavPass->clear();
+    m_webdavToken->clear();
+    m_webdavIgnoreSsl->setChecked(defaults.webdavIgnoreSslErrors);
+    m_s3Endpoint->setText(defaults.s3Endpoint);
+    m_s3Region->setText(defaults.s3Region);
+    m_s3Bucket->setText(defaults.s3Bucket);
+    m_s3AccessKey->setText(defaults.s3AccessKey);
+    m_s3SecretKey->clear();
+    m_s3SessionToken->clear();
+    m_s3Prefix->setText(defaults.s3Prefix);
+    m_s3PathStyle->setChecked(defaults.s3UsePathStyle);
+    m_s3IgnoreSsl->setChecked(defaults.s3IgnoreSslErrors);
+    onSyncBackendChanged(m_syncBackend->currentIndex());
+
+    m_collabEnabled->setChecked(defaults.collaborationEnabled);
+    m_collabUrl->setText(defaults.collaborationUrl);
+    m_collabToken->clear();
+    m_collabUserId->setText(defaults.collaborationUserId);
+    m_collabDisplayName->setText(defaults.collaborationDisplayName);
+    m_collabColor->setText(defaults.collaborationColor);
+    m_collabPoll->setValue(defaults.collaborationPollSec);
+    m_collabIgnoreSsl->setChecked(defaults.collaborationIgnoreSslErrors);
+    m_collabRealtime->setChecked(defaults.collaborationRealtime);
+
+    m_autoUpdate->setChecked(defaults.autoUpdateEnabled);
+    m_updateManifestUrl->setText(defaults.updateManifestUrl);
+    m_updateCheckHours->setValue(defaults.updateCheckHours);
+}
+
+} // namespace paper

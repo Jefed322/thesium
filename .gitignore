@@ -1,0 +1,42 @@
+# Local build outputs
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+*.user
+*.aps
+*.ncb
+*.sln
+*.VC.db
+
+# Packaged / staged release artifacts
+/packaging/windows/stage/
+/packaging/windows/Thesium-*-portable/
+/packaging/windows/*.zip
+/qa-real/
+/output/
+
+# Local IDE and agent state
+/.workbuddy/
+/.vscode/
+/.idea/
+*.genie
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+aqtinstall.log
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Third-party tool binaries are fetched by CI from official release URLs.
+# They are not tracked: pandoc.exe alone exceeds GitHub's 100 MB file limit.
+# See THIRD_PARTY_NOTICES.md and the "Fetch release tools" CI step.
+/tools/tectonic/*.exe
+/tools/tectonic/*.zip
+/tools/tectonic/msvc/
+/tools/pandoc/windows/pandoc.exe

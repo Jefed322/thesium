@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <g id="bg-tile"><rect x="32" y="32" width="448" height="448" rx="96" fill="#2563EB"/></g>
+  <g id="paper"><rect x="112" y="72" width="288" height="368" rx="28" fill="#FFFFFF"/></g>
+  <g id="cite-chip">
+    <rect x="136" y="112" width="224" height="112" rx="20" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="12"/>
+    <circle cx="184" cy="152" r="20" fill="#1D4ED8"/>
+    <rect x="184" y="152" width="20" height="48" rx="10" fill="#1D4ED8"/>
+    <circle cx="248" cy="152" r="20" fill="#1D4ED8"/>
+    <rect x="248" y="152" width="20" height="48" rx="10" fill="#1D4ED8"/>
+    <rect x="300" y="148" width="48" height="12" rx="6" fill="#94A3B8"/>
+    <rect x="300" y="180" width="36" height="12" rx="6" fill="#94A3B8"/>
+  </g>
+  <g id="body-lines">
+    <rect x="136" y="280" width="72" height="16" rx="8" fill="#94A3B8"/>
+    <rect x="136" y="320" width="48" height="16" rx="8" fill="#94A3B8"/>
+  </g>
+  <g id="sigma">
+    <path d="M 372 304 H 252 L 316 352 L 252 400 H 372" fill="none" stroke="#7C3AED" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

@@ -1,0 +1,33 @@
+{
+  "title": "中文约500字论文全流程模拟",
+  "version": "5.5.1-dev",
+  "steps": [
+    {"id":"01","title":"准备文档","action":"打开论文骨架并进入可视化模式"},
+    {"id":"02","title":"中文正文","action":"IME 提交中文约 500 字正文"},
+    {"id":"03","title":"英文术语","action":"插入 large language model"},
+    {"id":"04","title":"退格删除","action":"Backspace 删除 1 字符"},
+    {"id":"05","title":"Delete 删除","action":"Delete 删除 1 字符"},
+    {"id":"06","title":"选区删除","action":"选区删除 4 字"},
+    {"id":"07","title":"跨芯片选区","action":"跨 cite 芯片选区删除保护"},
+    {"id":"08","title":"撤销重做","action":"Ctrl+Z / Ctrl+Y"},
+    {"id":"09","title":"标题级别","action":"标题 1-6 级切换"},
+    {"id":"10","title":"行内格式","action":"加粗/斜体"},
+    {"id":"11","title":"段落排版","action":"对齐/列表/行距/段间距"},
+    {"id":"12","title":"查找","action":"查找模型"},
+    {"id":"13","title":"替换","action":"单个替换与全部替换一致性"},
+    {"id":"14","title":"字数统计","action":"TextStatistics 刷新"},
+    {"id":"15","title":"引用插入","action":"插入两条引用"},
+    {"id":"16","title":"引用悬停","action":"citationAt 定位"},
+    {"id":"17","title":"删除引用","action":"删除引用按钮整条移除"},
+    {"id":"18","title":"断链修复","action":"篡改 key 后检查并恢复"},
+    {"id":"19","title":"对象与表格","action":"公式/图片/交叉引用/表格单元格"},
+    {"id":"20","title":"模式切换","action":"源码与可视化逐字对照"},
+    {"id":"21","title":"保存","action":"保存 final.tex 与 SHA-256"},
+    {"id":"22","title":"编译 PDF","action":"Tectonic 编译"},
+    {"id":"23","title":"PDF 视图","action":"缩放翻页与 SyncTeX（真实桌面）"},
+    {"id":"24","title":"非法输入","action":"失衡大括号拦截"},
+    {"id":"25","title":"导言区保护","action":"preambleSafeOffset"},
+    {"id":"26","title":"隐藏外壳","action":"环境末尾删字保护"},
+    {"id":"27","title":"关闭提示","action":"未保存关闭提示（已知限制）"}
+  ]
+}

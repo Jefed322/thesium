@@ -1,0 +1,117 @@
+#include <QtTest>
+#include <QApplication>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QPdfWriter>
+#include <QPainter>
+#include <QScrollBar>
+#include <QSignalSpy>
+
+#include <qpdfdocument.h>
+
+#include "PdfPreview.h"
+#include "PdfPageWidget.h"
+
+class TestPdfContinuousGui : public QObject {
+    Q_OBJECT
+
+private slots:
+    void generatesContinuousPagesAndNavigates();
+    void rendersAtDevicePixelRatio();
+    void reloadReturnsToFirstPage();
+};
+
+static QString makeThreePagePdf(const QString& path) {
+    QPdfWriter writer(path);
+    writer.setPageSize(QPageSize(QPageSize::A4));
+    writer.setResolution(96);
+    {
+        QPainter p(&writer);
+        for (int i = 0; i < 3; ++i) {
+            // 画图形而非文字，避免离屏环境无字体时 drawText 崩溃。
+            p.fillRect(QRect(60, 80 + i * 10, 200, 8), QColor(QStringLiteral("#2563EB")));
+            if (i < 2) writer.newPage();
+        }
+    }
+    return path;
+}
+
+void TestPdfContinuousGui::generatesContinuousPagesAndNavigates() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = makeThreePagePdf(dir.filePath(QStringLiteral("three.pdf")));
+    QVERIFY(QFile::exists(path));
+
+    paper::PdfPreview preview;
+    preview.resize(500, 420);
+    preview.show();
+    QVERIFY(preview.loadPdf(path));
+    QApplication::processEvents();
+    QCOMPARE(preview.pageCount(), 3);
+
+    const QList<paper::PdfPageWidget*> pages =
+        preview.findChildren<paper::PdfPageWidget*>();
+    QCOMPARE(pages.size(), 3);
+    QVERIFY(pages.at(0)->logicalSize().width() > 120);
+    QVERIFY(pages.at(0)->logicalSize().height() > 200);
+
+    QSignalSpy spy(&preview, &paper::PdfPreview::currentPageChanged);
+    preview.gotoPage(2);
+    QApplication::processEvents();
+    QCOMPARE(preview.currentPage(), 2);
+    QVERIFY(spy.count() >= 1);
+
+    preview.nextPage();
+    QCOMPARE(preview.currentPage(), 3);
+    preview.prevPage();
+    QCOMPARE(preview.currentPage(), 2);
+
+    preview.zoomIn();
+    QApplication::processEvents();
+    QVERIFY(pages.at(0)->scale() > 0.5);
+}
+
+void TestPdfContinuousGui::rendersAtDevicePixelRatio() {
+    QTemporaryDir dir;
+    const QString path = makeThreePagePdf(dir.filePath(QStringLiteral("dpr.pdf")));
+    QSharedPointer<QPdfDocument> doc(new QPdfDocument);
+    QCOMPARE(doc->load(path), QPdfDocument::Error::None);
+    paper::PdfPageWidget page(doc, 1, 1.0);
+    page.show();
+    QApplication::processEvents();
+    const QSize logical = page.logicalSize();
+    QVERIFY(logical.width() > 100 && logical.height() > 100);
+    const QImage thumb = page.thumbnail(44);
+    QVERIFY(!thumb.isNull());
+    QVERIFY(thumb.width() == 44);
+}
+
+void TestPdfContinuousGui::reloadReturnsToFirstPage() {
+    QTemporaryDir dir;
+    const QString path = makeThreePagePdf(dir.filePath(QStringLiteral("reload.pdf")));
+    paper::PdfPreview preview;
+    preview.resize(500, 420);
+    preview.show();
+    QVERIFY(preview.loadPdf(path));
+    QApplication::processEvents();
+
+    auto verticalBar = [&preview]() -> QScrollBar* {
+        for (QScrollBar* bar : preview.findChildren<QScrollBar*>()) {
+            if (bar->orientation() == Qt::Vertical) return bar;
+        }
+        return nullptr;
+    };
+    QVERIFY(verticalBar() != nullptr);
+
+    preview.gotoPage(3);
+    QApplication::processEvents();
+    QVERIFY(verticalBar()->value() > 0);
+
+    QVERIFY(preview.loadPdf(path));
+    QApplication::processEvents();
+    QCOMPARE(preview.currentPage(), 1);
+    QCOMPARE(verticalBar()->value(), 0);
+}
+
+QTEST_MAIN(TestPdfContinuousGui)
+#include "test_pdf_continuous_gui.moc"

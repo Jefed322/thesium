@@ -1,0 +1,6 @@
+﻿structure,baseline,approx,ours
+Plain paragraph,92.0,96.0,99.2
+Complex table,61.2,78.4,96.1
+Math formula,68.3,81.5,94.7
+Cross reference,74.0,88.2,97.3
+Revision mark,55.0,72.1,93.4

@@ -1,0 +1,6 @@
+Pandoc 3.6.4 - GPL-2.0-or-later
+Source: https://github.com/jgm/pandoc
+Binary: https://github.com/jgm/pandoc/releases/download/3.6.4/pandoc-3.6.4-windows-x86_64.zip
+This executable is invoked as a separate process by Thesium for .tex <-> .docx file
+conversion. Thesium does not link against pandoc. Full license text is in
+LICENSE.pandoc.rtf (as shipped in the official Windows archive).

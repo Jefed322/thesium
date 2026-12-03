@@ -1,0 +1,81 @@
+name: CI (macOS)
+
+# v5.0 跨平台：macOS 构建 + 全量测试 + .app bundle + ZIP 分发。
+# 触发：push / PR / 手动。
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-package:
+    runs-on: macos-14
+    env:
+      APP_VERSION: 5.7.0
+      QT_VERSION: 6.8.3
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtpdf qtwebsockets
+          cache: true
+          set-env: true
+
+      - name: Install Tectonic
+        shell: bash
+        run: |
+          brew install tectonic || true
+          mkdir -p tools/tectonic/bin
+          command -v tectonic && cp "$(command -v tectonic)" tools/tectonic/bin/tectonic || true
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DBUILD_TESTING=ON
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --parallel 4
+
+      - name: Test
+        shell: bash
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Deploy Qt frameworks into app bundle
+        shell: bash
+        run: |
+          if [ -f "$QT_ROOT_DIR/bin/macdeployqt" ]; then
+            "$QT_ROOT_DIR/bin/macdeployqt" build/PaperStudio.app -dmg || \
+              "$QT_ROOT_DIR/bin/macdeployqt" build/PaperStudio.app
+          else
+            echo "macdeployqt not found; skipping bundle deployment."
+          fi
+
+      - name: Package
+        shell: bash
+        run: |
+          chmod +x packaging/macos/build_package.sh
+          bash packaging/macos/build_package.sh "$APP_VERSION"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperStudio-${{ env.APP_VERSION }}-macos
+          path: packaging/macos/PaperStudio-${{ env.APP_VERSION }}-macos.zip
+          if-no-files-found: error

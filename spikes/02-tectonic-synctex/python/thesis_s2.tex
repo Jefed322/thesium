@@ -1,0 +1,31 @@
+\documentclass[UTF8,12pt]{ctexart}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\title{PaperStudio S2 中文编译验证}
+\author{研发团队}
+\date{2026年11月}
+
+\begin{document}
+\maketitle
+
+\section{引言}
+本文档用于验证 \textbf{Tectonic} 在无需本地 TeX 发行版的情况下编译 UTF-8 中文文档，
+并生成 SyncTeX 文件以支持源码与 PDF 的双向定位。
+
+\section{数学公式}
+行内公式 $E = mc^2$，行间公式如下：
+\begin{equation}
+  \label{eq:energy}
+  E = \sum_{i=1}^{n} x_i^2 + \alpha
+\end{equation}
+如公式~\ref{eq:energy} 所示，中文与数学混排正常。
+
+\section{参考文献占位}
+引用示例见 \cite{knuth1984tex} 与 \cite{lamport1994latex}。
+
+\begin{thebibliography}{9}
+\bibitem{knuth1984tex} Knuth D E. The TeXbook[M]. Addison-Wesley, 1984.
+\bibitem{lamport1994latex} Lamport L. LaTeX: A Document Preparation System[M]. Addison-Wesley, 1994.
+\end{thebibliography}
+
+\end{document}

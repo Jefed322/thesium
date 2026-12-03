@@ -1,0 +1,297 @@
+#pragma once
+
+#include <QMainWindow>
+#include <QFutureWatcher>
+#include <QList>
+#include <QMap>
+#include <QPair>
+#include <QPoint>
+#include <QSet>
+#include <QStringList>
+
+#include "DocumentModel.h"
+#include "BiProjectionController.h"
+#include "LocalLibrary.h"
+#include "CompileService.h"
+#include "SyncTexParser.h"
+#include "AppSettings.h"
+#include "SessionStore.h"
+#include "VersionStore.h"
+#include "LibraryManager.h"
+#include "SyncManager.h"
+#include "LocalSyncProvider.h"
+#include "Collaboration.h"
+#include "CrdtDocument.h"
+#include "UpdateChecker.h"
+#include "IUiShell.h"
+#include "ModeHost.h"
+
+class QCloseEvent;
+class QDockWidget;
+class QTabWidget;
+class QLabel;
+class QAction;
+class QActionGroup;
+class QComboBox;
+class QMenu;
+class QToolButton;
+class QSplitter;
+class QTimer;
+class QToolBar;
+
+namespace paper {
+class SourceEditor;
+class VisualEditor;
+class BibliographyPanel;
+class PdfPreview;
+class RibbonBar;
+class PaperPageWidget;
+class LatexModeShell;
+class WordModeShell;
+class ChapterOutline;
+class CompileLogPanel;
+class SourcePdfSyncController;
+class DocumentEditorHost;
+class TaskBoardWidget;
+class WorkspaceWidget;
+class WordRenderService;
+class LibreOfficeRenderService;
+namespace task {
+class TaskStore;
+class SessionRegistry;
+}
+namespace sync {
+class HttpCollaborationProvider;
+class WebSocketCollaborationProvider;
+}
+}
+
+/** 主窗口：MVP——双模式编辑 + 文献面板 + 编译 + PDF 预览闭环。 */
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+
+public:
+    explicit MainWindow(QWidget* parent = nullptr);
+    ~MainWindow() override;
+
+private slots:
+    void onSourceTextChanged(int cursorPos);
+    void onViewActivated();
+    void switchToSourceMode();
+    void switchToVisualMode();
+    void onOpenFile();
+    void onSaveFile();
+    void onUndo();
+    void onRedo();
+    void updateModeLabel();
+    void onCompile();
+    void onCompileFinished();
+    void onCitationKeysRequested(const QStringList& keys);
+    void onHealthCheck();
+    void onCheckLinksExplicit();
+    void onPdfLocationRequested(int line, int column);
+    void onCitationHover(int offset, QPoint globalPos);
+    void onCitationHoverEnd();
+    void onFixCitations();
+    void onRefreshCitationFormat(const QString& styleId);
+    void onSettings();
+    void onVisualEditRequested(const QString& nodeId, QPoint globalPos);
+    void onVisualInsertRequested(const QString& nodeId, QPoint globalPos);
+    void onVisualNodeSelected(const QString& nodeId);
+    void onCursorNodeChanged(const QString& nodeId);
+    void onShowNodeInSource(int sourceOffset);
+    void onVisualMessage(const QString& message);
+    void updateFormatToolbarState();
+    void onToggleComparePane();
+    void onChangePageMargins();
+    void onCompareDocument();
+    void onTrackChanges();
+    void onFormatColor();
+    void onInsertTable();
+    void onInsertImage();
+    void onVisualInsertCitation();
+    void onEditCurrentNode();
+    void onInsertCurrentNode();
+    void onAutoSave();
+    void onSaveVersion();
+    void onVersionHistory();
+    void onSyncNow();
+    void onSyncStateChanged(paper::sync::SyncState state, const QString& message);
+    void onCollaborationPoll();
+    void onWsOpsReceived(const QVector<paper::CrdtOperation>& ops, qint64 seq, const QString& fromUserId);
+    void onWsPresenceReceived(const QVector<paper::sync::Presence>& presence);
+    void onWsSnapshotReceived(const QString& text, qint64 seq);
+    void onWsConnected();
+    void onWsDisconnected(const QString& reason);
+    void onWsError(const QString& message);
+    void onWsAck(qint64 seq);
+    void onWsBaselineUpdated(qint64 seq);
+    void onWsSnapshotRejected(qint64 latestSeq);
+    void onCheckUpdate();
+    void onUpdateChecked();
+    void onUpdateDownloaded();
+    void onOutlineActivated(const QString& nodeId, int sourceOffset);
+    void onCompileErrorActivated(int userLine);
+    void onFindTextChanged(const QString& text);
+    void onShowInSource();
+    void onVisualFindRequested(const QString& text, bool backward);
+    void onVisualReplaceRequested(const QString& find, const QString& replacement);
+    void onVisualReplaceAllRequested(const QString& find, const QString& replacement);
+    void onInsertCrossRef();
+    void onEditImageSize();
+    void onExportDocx();
+    void onImportDocx();
+    void onTemplateStyle();
+    void onExportSubmission();
+    void onCollaborationPanel();
+    void onFidelityCheck();
+    void onFidelityFinished(bool ok, const QString& error);
+    void onToggleTriPane(bool on);
+    void onToggleTaskWorkbench(bool on);
+    void onTaskStatusChanged(int taskId, const QString& status);
+    void onTaskOpenDocuments(const QStringList& paths);
+    void onWorkspaceDocumentActivated(const QString& docId);
+
+protected:
+    void closeEvent(QCloseEvent* e) override;
+
+private:
+    void createActions();
+    void createLayout();
+    void setViewMode(int mode);
+    void applyLayoutFromConfig();
+    void captureLayoutToConfig();
+    void syncSidePanelActions();
+    void syncFromSource();
+    void setupLibrary();
+    void ensureSeedEntries();
+    /** 非模态引用健康检查；返回 true 表示存在断链。 */
+    bool checkHealthQuiet();
+    void updateErrorMarks();
+    void setStatus(const QString& text);
+    void applyConfig();
+    void applyLibraryScope();
+    void applySyncConfig();
+    void applyCollaborationConfig();
+    void publishLocalCrdtChange();
+    void applyRemoteDocument(const QString& source, const QString& reason);
+    QString collaborationDocId() const;
+    bool openFileQuiet(const QString& path);
+    void restoreSession();
+    void updateRecentMenu();
+    void markDirty();
+    /** 撤销/重做后按磁盘内容重算脏标记，清除假星号。 */
+    void syncDirtyFromSource();
+    void applyPdfPanePlacement();
+    void ensureTaskWorkbench();
+    void refreshTaskWorkbench();
+    void activateDocumentSession(int docId);
+    void showDocumentHost(paper::DocumentEditorHost* host);
+    void connectDocumentHost(paper::DocumentEditorHost* host, int docId);
+    paper::DocumentModel* activeModel() const;
+    paper::BiProjectionController* activeController() const;
+    void mirrorActiveToGlobal();
+    void updateTitle();
+    paper::DocumentSnapshot currentSnapshot() const;
+    void saveSessionState();
+    void maybeUploadCollabSnapshot();
+
+    QString resolveTectonicPath() const;
+    QString buildWorkDir() const;
+    void refreshOutlines();
+    /** 统一刷新导航与格式状态；在源码变更后调用。 */
+    void refreshAllPanels();
+    void syncStatusPrefix(const QString& text);
+    QString resolvePandocPath() const;
+
+    paper::DocumentModel m_model;
+    paper::BiProjectionController m_controller;
+    paper::AppConfig m_config;
+    PaperStudio::Bib::LocalLibrary m_library;
+    PaperStudio::Bib::LibraryManager m_libraryManager;
+    paper::SessionStore m_sessions;
+    paper::VersionStore m_versions;
+    paper::sync::SyncManager m_syncManager;
+    paper::sync::SyncProvider* m_syncProvider = nullptr;  // 在 applySyncConfig 中按配置重建
+    paper::sync::HttpCollaborationProvider* m_collabProvider = nullptr;
+    paper::sync::WebSocketCollaborationProvider* m_wsCollab = nullptr;  // v5.0 实时通道
+    paper::CrdtDocument* m_crdt = nullptr;
+    QString m_collabSiteId;
+    QString m_lastCollabText;
+    qint64 m_collabSeq = 0;
+    int m_opsSinceSnapshot = 0;
+    qint64 m_lastSnapshotAtMs = 0;
+    bool m_applyingRemote = false;
+    paper::SyncTexParser m_synctex;
+
+    paper::SourceEditor* m_sourceEditor = nullptr;
+    paper::VisualEditor* m_visualEditor = nullptr;
+    paper::PaperPageWidget* m_paperPage = nullptr;
+    paper::BibliographyPanel* m_bibPanel = nullptr;
+    paper::PdfPreview* m_pdfPreview = nullptr;
+    QDockWidget* m_sideDock = nullptr;
+    QTabWidget* m_sideTabs = nullptr;
+
+    QFutureWatcher<paper::CompileResult>* m_compileWatcher = nullptr;
+    QSet<int> m_compileErrorLines;
+    QSet<int> m_citeErrorLines;
+    QStringList m_lastMissingDetails;
+    QMap<QString, QList<int>> m_lastMissingMap;
+    int m_lineOffset = 0;
+
+    QLabel* m_statusLabel = nullptr;
+    QLabel* m_syncLabel = nullptr;
+    QMenu* m_recentMenu = nullptr;
+    QTimer* m_autoSaveTimer = nullptr;
+    QTimer* m_collabTimer = nullptr;
+    QFutureWatcher<QPair<paper::update::UpdateInfo, QString>>* m_updateWatcher = nullptr;
+    QFutureWatcher<paper::update::DownloadResult>* m_downloadWatcher = nullptr;
+    QString m_lastUpdateError;
+    QAction* m_actSource = nullptr;
+    QAction* m_actVisual = nullptr;
+    QAction* m_actToggleCompare = nullptr;
+    QAction* m_actTriPane = nullptr;
+    QAction* m_actTaskWorkbench = nullptr;
+    QActionGroup* m_viewModeGroup = nullptr;
+    QAction* m_actCompile = nullptr;
+    QAction* m_actBibliography = nullptr;
+    QAction* m_actPdf = nullptr;
+    QAction* m_actCheckUpdate = nullptr;
+    paper::RibbonBar* m_ribbonBar = nullptr;
+    QToolBar* m_ribbonToolBar = nullptr;
+    QAction* m_actRuler = nullptr;
+    QAction* m_actPageMargins = nullptr;
+    QString m_lastCompilePdf;
+    QString m_lastCompileLog;
+    QSplitter* m_splitter = nullptr;
+    paper::SourcePdfSyncController* m_sourcePdfSync = nullptr;
+    QDockWidget* m_taskDock = nullptr;
+    paper::TaskBoardWidget* m_taskBoard = nullptr;
+    paper::WorkspaceWidget* m_workspace = nullptr;
+    paper::task::TaskStore* m_taskStore = nullptr;
+    paper::task::SessionRegistry* m_sessionRegistry = nullptr;
+    QHash<int, paper::DocumentEditorHost*> m_docHosts;
+    paper::DocumentEditorHost* m_activeDocHost = nullptr;
+    paper::SourceEditor* m_primarySourceEditor = nullptr;
+    paper::VisualEditor* m_primaryVisualEditor = nullptr;
+    paper::LatexModeShell* m_primaryLatexShell = nullptr;
+    paper::WordModeShell* m_primaryWordShell = nullptr;
+    paper::WordRenderService* m_wordRender = nullptr;
+    paper::LibreOfficeRenderService* m_libreOfficeRender = nullptr;
+    QString m_pendingFidelityPdf;
+    QTimer* m_layoutSaveTimer = nullptr;
+    QList<int> m_userEditorSizes = {1, 1}; // 用户拖拽出的源码/对照比例
+    int m_lastMode = 0;                     // 0 LaTeX 壳 / 1 Word 壳
+
+    // v5.3 双 Shell
+    paper::ModeHost* m_modeHost = nullptr;
+    paper::LatexModeShell* m_latexShell = nullptr;
+    paper::WordModeShell* m_wordShell = nullptr;
+    QString m_lastStatusText;
+
+    QString m_currentFile;
+    QString m_tectonicPath;
+    int m_compileTimeoutMs = 300000;
+    bool m_syncing = false;
+    bool m_dirty = false;
+};

@@ -1,0 +1,9 @@
+{
+    "version":  "5.2.0",
+    "channel":  "stable",
+    "releaseDate":  "2026-11-28T13:26:55Z",
+    "downloadUrl":  "https://paperstudio-update.app.workbuddy.host/Thesium-5.2.0-portable.zip?sharecode=JAAA4BLPGV",
+    "sha256":  "b935ffebda6af529c54c04781983cb5198313abf3a8c0b70e2188c9c8e82b605",
+    "size":  56041403,
+    "notes":  "v5.2.0: 双模式合并(源码含可视化对照/Word纸张页) + WPS式Ribbon多页签 + A4纸张编辑 + 高清连续滚动PDF预览与缩略图导航"
+}

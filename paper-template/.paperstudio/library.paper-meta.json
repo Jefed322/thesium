@@ -1,0 +1,135 @@
+{
+    "entries": {
+        "ecma2016ooxml": {
+            "extra": {
+                "sources": "local"
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "local",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "ellis1989ot": {
+            "extra": {
+                "sources": "local"
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "local",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "google2026sourcemap": {
+            "extra": {
+                "sources": "local"
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "local",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "katz2013repro": {
+            "extra": {
+                "sources": "local"
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "local",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "knuth1984tex": {
+            "extra": {
+                "sources": "local"
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "local",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "lamport1994latex": {
+            "extra": {
+                "sources": "local"
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "local",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "macfarlane2026pandoc": {
+            "extra": {
+                "sources": "local"
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "local",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "nature2020": {
+            "extra": {
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "seed",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "shapiro2011crdt": {
+            "extra": {
+                "sources": "local"
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "local",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "takats2016zotero": {
+            "extra": {
+                "sources": "local"
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "local",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "zhang2013se": {
+            "extra": {
+                "sources": "local"
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "local",
+            "tags": [
+            ],
+            "uid": ""
+        },
+        "zhang2023": {
+            "extra": {
+            },
+            "libraryId": "",
+            "pdfPath": "",
+            "source": "seed",
+            "tags": [
+            ],
+            "uid": ""
+        }
+    },
+    "version": 1
+}

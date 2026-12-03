@@ -1,0 +1,16 @@
+# PaperStudio v5.0 collaboration server - TLS reverse proxy example.
+# Replace collab.example.com with your real domain, then:
+#   caddy run --config Caddyfile
+# Caddy automatically terminates TLS and forwards WebSocket (WSS) upgrades.
+
+collab.example.com {
+    encode gzip
+    reverse_proxy 127.0.0.1:8787
+}
+
+# Security notes:
+# 1. Start the app server with a real token config:
+#      export PAPERSTUDIO_COLLAB_TOKENS='alice:readwrite:thesis-A;bob:readonly:*'
+#      docker compose up -d
+# 2. Do NOT expose port 8787 directly to the public internet.
+# 3. Restrict filesystem permissions on ./collab-data and back up collab.sqlite3.

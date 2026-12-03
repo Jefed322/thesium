@@ -1,0 +1,5 @@
+﻿size_kb,full_reparse_ms,incremental_ms,ours_ms
+16,42,28,16
+64,168,104,63
+256,712,402,268
+1024,2960,1660,1113

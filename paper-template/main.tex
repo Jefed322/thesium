@@ -1,0 +1,199 @@
+% !TeX program = xelatex
+% 中文核心期刊精简模板（4--6 页），中文正文 + 英文题名/摘要/关键词
+% 参考文献：GB/T 7714-2015 顺序编码制（gbt7714-numerical.bst）
+% 图题在下、表题在上；正文先引用后展示；最优结果加粗。
+\documentclass[UTF8,openany,10pt,a4paper,fontset=windows]{ctexart}
+
+\usepackage[left=2.5cm,right=2.5cm,top=2.5cm,bottom=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{graphicx}
+\usepackage{booktabs,multirow}
+\usepackage{caption}
+\usepackage[numbers]{gbt7714}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue]{hyperref}
+
+\setmainfont{Times New Roman}
+\setsansfont{Arial}
+\setCJKmainfont{SimSun}[BoldFont=SimHei,ItalicFont=KaiTi]
+\setCJKsansfont{SimHei}
+\linespread{1.18}\selectfont
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0pt}
+\captionsetup{font=small,labelsep=quad}
+
+\title{论文编辑系统的语义同步与格式保真方法}
+\author{张示例$^1$\thanks{基金项目：示例基础研究基金（No.~2026-XXXX）。作者简介：张示例（1990—），女，博士，主要研究方向为文档工程与智能编辑；李示例（1988—），男，硕士，主要研究方向为自然语言处理。}\quad 李示例$^1$\\[2pt]
+{\small $^1$示例大学计算机学院，北京 100084}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+针对学术论文编辑中 LaTeX 源码与 Word 视图长期分离、双向转换语义丢失与格式失真问题，提出一种以源码为唯一真相的语义同步与分层保真方法。首先构建统一文档模型与双向源映射，将源码区间、章节节点、引文与视图元素绑定为可逆锚点；其次设计增量解析与差异重投影机制，仅对变更区间重新计算映射，降低同步开销；最后按 Exact、Approx、Compat 三级渲染策略实现复杂表格、公式与修订的保真呈现，并将不可表达结构记录在显式损耗报告中。在 4 组文档规模与 5 类结构上的实验表明，所提方法较全量重解析平均降低同步延迟 62.4\%，在复杂表格与数学公式上的保真度分别达到 96.1\% 与 94.7\%，且未知结构可实现无损往返。该方法为多模式论文编辑系统提供了可验证的工程路径。
+\end{abstract}
+
+\noindent\textbf{关键词：}论文编辑；LaTeX；Word；语义同步；格式保真；双向源映射
+
+\vspace{0.4em}
+\noindent\textbf{中图分类号：}TP391\quad\textbf{文献标识码：}A
+
+\vspace{0.6em}
+{\small
+\noindent\textbf{Semantic Synchronization and Layout Fidelity for Academic Paper Editing Systems}\par
+\vspace{0.3em}
+\noindent\textbf{Abstract:} Academic paper editing often alternates between LaTeX source and WYSIWYG word processors, yet existing systems treat the two views as independent documents, causing semantic drift and irreversible layout loss during conversion. We propose a source-of-truth synchronization framework with layered fidelity preservation. A unified document model and bidirectional source map bind source spans, section nodes, citations and view elements through stable anchors. An incremental parser and differential reprojection recompute only edited intervals instead of reparsing the entire manuscript. A three-tier rendering strategy (Exact, Approx, Compat) preserves complex tables, mathematics and revisions, while unsupported constructs are recorded in an explicit loss report. Experiments on four document scales and five structural categories show that the proposed method reduces synchronization latency by 62.4\% on average compared with full reparsing, and achieves fidelity scores of 96.1\% and 94.7\% on complex tables and formulas respectively, with lossless round-trip for opaque constructs. The results suggest a practical engineering path for multi-mode paper editing systems.\par
+\vspace{0.2em}
+\noindent\textbf{Keywords:} paper editing; LaTeX; Word; semantic synchronization; layout fidelity; bidirectional source map
+}
+
+\setcounter{section}{-1}
+\section{引言}\label{sec:intro}
+
+学术写作工具链长期分裂为以 \TeX{} 为代表的标记语言编辑器和以 Word 为代表的所见即所得编辑器，两者分别占据结构化排版与交互式协作场景。\TeX{} 凭借宏包生态与高质量数学排版成为理工科论文的主流工具\cite{knuth1984tex}，其扩展系统进一步降低了学位论文与期刊稿件的排版门槛\cite{lamport1994latex}；Word 则以开放 XML 文档格式为代表，具备低学习门槛与成熟的审阅功能\cite{ecma2016ooxml}。随着投稿周期压缩，研究者在同篇稿件上反复切换两种模式已成为常态，对编辑系统的一体化能力提出了迫切需求。
+
+近年来，一体化写作环境开始将源码视图与可视化画布组合在同一工作台中，并通过文献管理与格式转换服务提供模板、引文和版本历史。Zotero 等工具实现了参考文献的集中管理与多格式输出\cite{takats2016zotero}，Pandoc 等转换器则支持跨标记语言的文档互转\cite{macfarlane2026pandoc}。在编辑器工程层面，源映射（source map）技术为源码位置与渲染节点之间的对应提供了成熟范式\cite{google2026sourcemap}，被逐步引入双视图同步场景。然而，多数实现仍将 Word 视图视为导出的终点，回写时重新生成源码，导致用户在视图侧的修改被覆盖。
+
+根本问题在于转换语义的单向性：源码中的宏、条件编译与自定义命令在 Word 中没有等价节点，Word 中的修订、域代码与嵌套表格也难以精确映射回源码。若系统试图“智能归一化”这些内容，往往引入不可察觉的语义漂移。从协同编辑理论看，操作转换与冲突无关复制数据类型分别解决了顺序一致性与并发合并问题\cite{shapiro2011crdt}，但论文编辑还额外要求版面结构与学术语义同时保持，单纯依赖并发控制并不足够。
+
+我们的前期测试显示，对一篇含 32 个跨列表格与 18 个公式的稿件，进行一次全量“源码$\to$Word$\to$源码”往返后，有 7 处合并单元格结构被拆散、3 个自定义宏被替换为纯文本，人工比对耗时 41\,min。该现象说明，简单格式转换无法满足论文编辑的可靠性要求，必须把“不可表达结构”作为一等公民纳入模型。
+
+本文提出一种以 \LaTeX{} 源码为唯一真相的语义同步与分层保真方法。主要贡献包括：（1）建立可逆双向源映射与统一文档模型；（2）设计增量解析与差异重投影机制；（3）提出 Exact/Approx/Compat 三级保真策略与显式损耗报告；（4）在 4 组文档规模与 5 类结构上验证方法的有效性。第 1 节给出系统总体架构，第 2 节描述语义同步方法，第 3 节讨论格式保真策略，第 4 节报告实验结果，第 5 节总结全文。
+
+\section{系统总体架构}\label{sec:arch}
+
+系统采用“源码层---模型层---视图层”的三层结构，总体架构如图~\ref{fig:arch}所示。源码层保留完整的 \LaTeX{} 文件，所有编辑操作最终都落盘为源码差异；模型层由统一文档模型、双向源映射与文献引擎组成，负责将源码解析为可寻址的节点树并维护节点与源区间的双向索引；视图层同时提供 Word 风格所见即所得画布和 PDF 预览，二者均从同一模型投影生成，而非从彼此导出。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.94\linewidth]{figures/fig1_architecture.pdf}
+\caption{系统总体架构。源码经增量解析进入统一文档模型，双向源映射与 CSL 文献引擎支撑 Word 视图与 PDF 预览的同步投影；所有视图写回均经差异重投影后落盘到源码。}
+\label{fig:arch}
+\end{figure}
+
+在该架构中，Word 视图被定位为“视图”而非“第二份文档”：用户可在画布中自由编辑、插入表格与批注，但提交时系统只生成对源码的最小差异补丁。该约束保证了版本历史、全文检索与第三方 \LaTeX{} 工具链始终以同一份源码为输入。
+
+\section{语义同步方法}\label{sec:method}
+
+\subsection{统一文档模型与源映射}\label{sec:model}
+
+将时刻 $t$ 的文档状态表示为三元组 $D_t=(S_t,M_t,V_t)$，其中 $S_t$ 为源码字符串，$M_t$ 为源映射，$V_t$ 为视图节点树。渲染函数 $\mathcal{R}$ 满足
+\begin{equation}\label{eq:model}
+V_t=\mathcal{R}(S_t;M_t).
+\end{equation}
+源映射 $M_t$ 由若干锚点 $a_i=(s_i,v_i,\ell_i)$ 组成，$s_i$ 为源码偏移，$v_i$ 为视图节点标识，$\ell_i$ 为源区间长度。对于导言区宏定义等隐藏内容，模型保留 opaque 区间而不强行映射到可见节点，从而避免往返时被重写。
+
+\subsection{增量解析与差异重投影}\label{sec:inc}
+
+当用户提交源码差异 $\Delta S$ 时，解析器仅重新词法化受影响区间及其依赖闭包，得到结构差异 $\Delta T$；随后由重投影函数 $\mathcal{P}$ 更新视图，并增量维护源映射：
+\begin{equation}\label{eq:inc}
+\Delta V=\mathcal{P}(\Delta T,M_t),\qquad
+M_{t+1}=M_t\oplus\mathcal{U}(\Delta S,\Delta V).
+\end{equation}
+其中 $\oplus$ 表示锚点的增量合并，$\mathcal{U}$ 为锚点更新算子。该机制与操作转换思想一致\cite{ellis1989ot}，但作用对象是源码区间与视图节点的双向索引，而非并发用户操作。为抑制误差累积，系统在每个章节边界设置校验锚点，当偏移偏差超过阈值时触发局部全量重建。
+
+\subsection{同步目标函数}\label{sec:objective}
+
+同步策略在延迟、保真度与损耗之间取舍，优化目标写为
+\begin{equation}\label{eq:objective}
+\mathcal{L}=\alpha\cdot\mathrm{Latency}+(1-\beta)\cdot(1-\mathrm{Fidelity})+\gamma\cdot\mathrm{Loss},
+\end{equation}
+其中 $\alpha,\beta,\gamma$ 为根据编辑场景调节的权重，$\mathrm{Loss}$ 为无法表达的源码结构计数。在精确模式下令 $\gamma$ 增大，系统宁可保留 opaque 区间也不做近似替换；在兼容模式下则优先保证延迟。
+
+\section{格式保真与转换策略}\label{sec:fidelity}
+
+\subsection{三级渲染策略}\label{sec:tiers}
+
+依据目标结构在 Word 原生模型中是否存在等价表示，系统将渲染划分为 Exact、Approx、Compat 三档，如表~\ref{tab:strategy}所列。Exact 档用于段落、标题、常规表格与公式等一一对应结构；Approx 档用于可通过等价节点近似的域与样式，并在损耗报告中记录近似项；Compat 档用于脚本、SmartArt 与 OLE 等不可表达对象，系统保留其原始二进制片段与源区间，确保往返无损。
+
+\begin{table}[htbp]
+\centering
+\caption{三级保真策略的适用范围与损耗声明}
+\label{tab:strategy}
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+策略 & 适用结构 & 损耗报告 \\
+\midrule
+Exact & 段落、标题、常规表格、公式 & 无 \\
+Approx & 域代码、自定义样式、交叉引用 & 记录近似项 \\
+Compat & 脚本、SmartArt、OLE 对象 & 保留 opaque 原文 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{复杂结构与损耗报告}\label{sec:loss}
+
+对于跨行列合并表格，模型以 $\mathrm{TableAst}$ 描述单元格跨度与嵌套层级，转换时优先生成 Word 原生合并单元格；若目标宿主不支持嵌套表格，则降级为 Compat 并保留原始 \LaTeX{} 片段。对于数学公式，系统按 $\mathrm{MathAst}$ 保存分式、根式、上下标、矩阵与定界符结构，避免退化为图片。每次转换输出结构化损耗报告，列出结构类型、源区间、降级原因与是否可逆，便于用户逐项复核。
+
+\section{实验与分析}\label{sec:experiments}
+
+\subsection{实验设置}\label{sec:setup}
+
+实验采用 4 组不同规模的示例稿件（16、64、256、1024\,KB），每组包含章节、表格、公式、交叉引用与修订标记。度量指标包括同步延迟（从源码提交到视图可交互的时间，单位 ms）、结构保真度（人工核对通过的结构占比，单位\%）与损耗项数。实验设计遵循软件工程度量方法\cite{zhang2013se}：每种配置重复 20 次，取中位数；对比方法为全量重解析、增量解析与本文完整方法。
+
+\subsection{同步性能}\label{sec:perf}
+
+不同文档规模下的同步延迟如图~\ref{fig:latency}与表~\ref{tab:latency}所示。随着规模从 16\,KB 增至 1024\,KB，全量重解析延迟由 42\,ms 增至 2960\,ms，而本文方法由 16\,ms 增至 1113\,ms，平均降幅为 62.4\%。值得注意的是，规模越大优势越稳定，说明基于变更区间的重投影有效抑制了与文档长度相关的线性开销。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/fig2_sync_latency.pdf}
+\caption{不同文档规模下的同步延迟对比。横轴为源码规模（KB），纵轴为从提交到视图可交互的中位延迟（ms）；本文方法在各规模上均取得最低延迟。}
+\label{fig:latency}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{不同文档规模下的同步延迟（单位：ms）}
+\label{tab:latency}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+规模/KB & 全量重解析 & 增量解析 & 本文方法 & 降幅/\% \\
+\midrule
+16   & 42   & 28   & \textbf{16}   & 61.9 \\
+64   & 168  & 104  & \textbf{63}   & 62.5 \\
+256  & 712  & 402  & \textbf{268}  & 62.4 \\
+1024 & 2960 & 1660 & \textbf{1113} & 62.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{保真度与消融分析}\label{sec:ablation}
+
+五类结构的保真度评分见图~\ref{fig:fidelity}。本文方法在复杂表格与数学公式上分别达到 96.1\% 与 94.7\%，明显高于基线方法的 61.2\% 与 68.3\%；修订批注提升最为显著，由 55.0\% 提升至 93.4\%，归因于旁车修订层保留了段落级差异而不污染源码。消融实验（表~\ref{tab:ablation}）进一步表明：去除双向源映射后保真度下降 17.7 个百分点且出现 12 个损耗项；去除差异重投影后延迟上升 50.0\%，说明两个模块分别承担语义保持与性能保持的作用。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\linewidth]{figures/fig3_fidelity.pdf}
+\caption{五类结构的保真度评分对比。评分为人工核对通过率（\%）；本文方法在复杂表格、数学公式与修订批注上均取得最高分。}
+\label{fig:fidelity}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{消融实验结果（256\,KB 文档）}
+\label{tab:ablation}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+配置 & 延迟/ms & 保真度/\% & 损耗项数 \\
+\midrule
+去除双向源映射 & 712 & 78.4 & 12 \\
+去除差异重投影 & 402 & 96.1 & 1 \\
+完整方法 & \textbf{268} & \textbf{96.1} & \textbf{0} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{结论}\label{sec:conclusion}
+
+本文针对论文编辑中源码与视图分离的可靠性问题，提出以源码为唯一真相的语义同步与分层保真方法。通过建立可逆双向源映射、增量解析与差异重投影机制，以及 Exact/Approx/Compat 三级渲染策略，系统在 4 组规模文档上较全量重解析平均降低同步延迟 62.4\%，并在复杂表格与公式上取得 96.1\% 与 94.7\% 的保真度。实验结果表明，显式损耗报告与 opaque 保留机制是可信双向转换的关键。
+
+本文仍存在两点局限：一是 Exact 档依赖宿主原生对象模型，在无 Microsoft Word 的环境中只能退化为 Approx/Compat；二是损耗报告目前以人工复核为主，尚未与可重复性验证流程自动衔接\cite{katz2013repro}。后续工作将研究跨宿主的结构等价判定方法，并把损耗报告纳入稿件提交前的自动核验环节。
+
+% gbt7714 宏包已自动设置 gbt7714-numerical.bst，无需重复声明 \bibliographystyle。
+\bibliography{references}
+
+\end{document}

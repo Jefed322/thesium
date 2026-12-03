@@ -1,0 +1,3316 @@
+#include "MainWindow.h"
+
+#include <QInputDialog>
+#include "RevisionCodec.h"
+#include "editor/SourceEditor.h"
+#include "editor/VisualEditor.h"
+#include "ui/BibliographyPanel.h"
+#include "ui/CitationCard.h"
+#include "ui/CitationFixDialog.h"
+#include "ui/NodeEditDialog.h"
+#include "ui/SettingsDialog.h"
+#include "ui/VersionHistoryDialog.h"
+#include "ui/TemplateStyleDialog.h"
+#include "ui/CollaborationPanelDialog.h"
+#include "StructureConverter.h"
+#include "PandocConverter.h"
+#include "DocxImportPipeline.h"
+#include "LossReport.h"
+#include "shell/ChapterOutline.h"
+#include "shell/CompileLogPanel.h"
+#include "shell/LatexModeShell.h"
+#include "shell/WordModeShell.h"
+#include "shell/SourcePdfSyncController.h"
+#include "shell/DocumentEditorHost.h"
+#include "TaskStore.h"
+#include "SessionRegistry.h"
+#include "TaskBoardWidget.h"
+#include "WorkspaceWidget.h"
+#include "CompileCache.h"
+#include "ui/RibbonBar.h"
+#include "ui/PaperPageWidget.h"
+#include "sync/WebDAVSyncProvider.h"
+#include "sync/S3SyncProvider.h"
+#include "sync/HttpCollaborationProvider.h"
+#include "sync/WebSocketCollaborationProvider.h"
+#include "update/UpdateChecker.h"
+#include "preview/PdfPreview.h"
+#include "compile/CompileSession.h"
+#include "CitationService.h"
+#include "CitationFormatter.h"
+#include "SeedLibrary.h"
+#include "FindReplaceBar.h"
+#include "CrossRefDialog.h"
+#include "TextStatistics.h"
+#include "TableCellDialog.h"
+#include "TableAst.h"
+#include "TableCanvasWidget.h"
+#include "FormulaEditorDialog.h"
+#include "RevisionDialog.h"
+#include "BibParser.h"
+#include "FormatCommands.h"
+#include "RenderTier.h"
+#include "WordRenderService.h"
+#include "LibreOfficeRenderService.h"
+#include "SubmissionPackager.h"
+
+#include <QAction>
+#include <QCheckBox>
+#include <QActionGroup>
+#include <QIcon>
+#include <QSize>
+#include <QCloseEvent>
+#include <QCoreApplication>
+#include <QColor>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QDockWidget>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QInputDialog>
+#include <QFutureWatcher>
+#include <QKeySequence>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QRegularExpression>
+#include <QMenu>
+#include <QSplitter>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QSettings>
+#include <QShortcut>
+#include <QSignalBlocker>
+#include <QStandardPaths>
+#include <QTabWidget>
+#include <QUuid>
+#include <QTextCursor>
+#include <QTextStream>
+#include <QTime>
+#include <QTimer>
+#include <QToolBar>
+#include <QToolButton>
+#include <QToolTip>
+
+#include "sync/SyncProvider.h"
+#include <QtConcurrent/QtConcurrentRun>
+
+namespace {
+
+void appendStatus(QString* target, const QString& message) {
+    if (target->isEmpty()) *target = message;
+    else *target += QStringLiteral("　|　") + message;
+}
+
+} // namespace
+
+MainWindow::MainWindow(QWidget* parent)
+    : QMainWindow(parent),
+      m_controller(&m_model),
+      m_config(paper::AppConfig::load()),
+      m_library(m_config.libraryPath.isEmpty() ? paper::AppConfig::defaultLibraryPath()
+                                               : m_config.libraryPath),
+      m_libraryManager(m_library.bibPath(), paper::AppConfig::defaultCachePath()) {
+    setWindowTitle(QStringLiteral("Thesium · 论文编辑器 (v%1)")
+                       .arg(QCoreApplication::applicationVersion().section('.', 0, 1)));
+    {
+        QIcon appIcon;
+        appIcon.addFile(QStringLiteral(":/icons/paperstudio-16.png"), QSize(16, 16));
+        appIcon.addFile(QStringLiteral(":/icons/paperstudio-32.png"), QSize(32, 32));
+        appIcon.addFile(QStringLiteral(":/icons/paperstudio-48.png"), QSize(48, 48));
+        appIcon.addFile(QStringLiteral(":/icons/paperstudio-64.png"), QSize(64, 64));
+        appIcon.addFile(QStringLiteral(":/icons/paperstudio-128.png"), QSize(128, 128));
+        appIcon.addFile(QStringLiteral(":/icons/paperstudio-256.png"), QSize(256, 256));
+        setWindowIcon(appIcon);
+    }
+    resize(1440, 900);
+    setDockNestingEnabled(true);
+
+    setupLibrary();
+    createActions();
+    createLayout();
+
+    m_autoSaveTimer = new QTimer(this);
+    connect(m_autoSaveTimer, &QTimer::timeout, this, &MainWindow::onAutoSave);
+
+    connect(&m_controller, &paper::BiProjectionController::projectionChanged,
+            this, [this](const paper::Projection&) {
+                if (!m_syncing) m_visualEditor->renderProjection();
+                refreshOutlines();
+            });
+    connect(&m_controller, &paper::BiProjectionController::modeChanged,
+            this, &MainWindow::updateModeLabel);
+
+    m_sourceEditor->setModel(&m_model);
+    m_visualEditor->setModel(&m_model);
+    m_bibPanel->refreshLocal();
+    applyConfig();
+    applyLayoutFromConfig();
+
+    connect(m_bibPanel, &paper::BibliographyPanel::citationKeysRequested,
+            this, &MainWindow::onCitationKeysRequested);
+    connect(m_bibPanel, &paper::BibliographyPanel::healthCheckRequested,
+            this, &MainWindow::onCheckLinksExplicit);
+    connect(m_bibPanel, &paper::BibliographyPanel::fixCitationsRequested,
+            this, &MainWindow::onFixCitations);
+    connect(m_bibPanel, &paper::BibliographyPanel::citationFormatRefreshRequested,
+            this, &MainWindow::onRefreshCitationFormat);
+    connect(m_bibPanel, &paper::BibliographyPanel::libraryChanged,
+            this, [this]() {
+                if (!m_currentFile.isEmpty()) onHealthCheck();
+            });
+    connect(m_sourceEditor, &paper::SourceEditor::citationHover,
+            this, &MainWindow::onCitationHover);
+    connect(m_sourceEditor, &paper::SourceEditor::citationHoverEnd,
+            this, &MainWindow::onCitationHoverEnd);
+    connect(m_visualEditor, &paper::VisualEditor::citationHover,
+            this, &MainWindow::onCitationHover);
+    connect(m_visualEditor, &paper::VisualEditor::citationHoverEnd,
+            this, &MainWindow::onCitationHoverEnd);
+    connect(m_visualEditor, &paper::VisualEditor::editRequested,
+            this, &MainWindow::onVisualEditRequested);
+    connect(m_visualEditor, &paper::VisualEditor::insertRequested,
+            this, &MainWindow::onVisualInsertRequested);
+    connect(m_visualEditor, &paper::VisualEditor::undoRequested,
+            this, &MainWindow::onUndo);
+    connect(m_visualEditor, &paper::VisualEditor::redoRequested,
+            this, &MainWindow::onRedo);
+    connect(m_visualEditor, &paper::VisualEditor::insertTableRequested,
+            this, &MainWindow::onInsertTable);
+    connect(m_visualEditor, &paper::VisualEditor::insertImageRequested,
+            this, &MainWindow::onInsertImage);
+    connect(m_visualEditor, &paper::VisualEditor::insertCitationRequested,
+            this, &MainWindow::onVisualInsertCitation);
+    connect(m_visualEditor, &paper::VisualEditor::nodeSelected,
+            this, &MainWindow::onVisualNodeSelected);
+    connect(m_visualEditor, &paper::VisualEditor::cursorNodeChanged,
+            this, &MainWindow::onCursorNodeChanged);
+    connect(m_visualEditor, &paper::VisualEditor::showInSourceRequested,
+            this, &MainWindow::onShowNodeInSource);
+    connect(m_visualEditor, &paper::VisualEditor::messageRequested,
+            this, &MainWindow::onVisualMessage);
+    connect(m_visualEditor, &paper::VisualEditor::sourceEdited,
+            this, [this](int sourcePos) {
+                m_sourceEditor->setSourceSilently(activeModel()->source());
+                if (sourcePos >= 0) {
+                    QTextCursor c = m_sourceEditor->textCursor();
+                    c.setPosition(qMin(sourcePos, int(activeModel()->source().size())));
+                    m_sourceEditor->setTextCursor(c);
+                    activeController()->onSourceEdited(sourcePos);
+                }
+                markDirty();
+                onHealthCheck();
+                refreshAllPanels();
+            });
+    connect(m_pdfPreview, &paper::PdfPreview::sourceLocationRequested,
+            this, &MainWindow::onPdfLocationRequested);
+    connect(&m_syncManager, &paper::sync::SyncManager::stateChanged,
+            this, &MainWindow::onSyncStateChanged);
+    onSyncStateChanged(m_syncManager.state(), m_syncManager.lastMessage());
+
+    updateModeLabel();
+
+    // 可编译的演示文档：引用 key 与种子文献库一致，打开即可走完整闭环。
+    const QString demo =
+        QStringLiteral("\\section{绪论}\n\n"
+                       "随着深度学习的发展，\\textbf{自然语言处理}取得了显著进展。\n\n"
+                       "本节讨论 $E = mc^2$ 以及公式 $x_i^2 + y_i^2 = z_i^2$。\n\n"
+                       "相关研究见 \\cite{zhang2023,nature2020}，详见第 \\ref{sec:intro} 节。\n"
+                       "\\label{sec:intro}\n\n"
+                       "%% 未知宏降级为源码片段，无损往返\n"
+                       "\\newcommand{\\mycmd}[1]{\\textbf{#1}}\n"
+                       "使用 \\mycmd{测试} 验证 opaque 片段。\n");
+    activeModel()->replaceAll(demo, QStringLiteral("load-demo"));
+    m_sourceEditor->setSourceSilently(activeModel()->source());
+    m_visualEditor->renderProjection();
+    onHealthCheck();
+    restoreSession();
+    applyCollaborationConfig();
+
+    if (m_config.autoUpdateEnabled && !m_config.updateManifestUrl.trimmed().isEmpty()) {
+        QSettings settings;
+        const qint64 lastMs = settings.value(QStringLiteral("update/lastCheckMs"), 0).toLongLong();
+        const qint64 intervalMs = qMax(1, m_config.updateCheckHours) * 60LL * 60LL * 1000LL;
+        if (QDateTime::currentMSecsSinceEpoch() - lastMs >= intervalMs) {
+            QTimer::singleShot(5000, this, &MainWindow::onCheckUpdate);
+        }
+    }
+}
+
+MainWindow::~MainWindow() {
+    delete m_collabTimer;
+    delete m_collabProvider;
+    delete m_crdt;
+    delete m_syncProvider;
+    delete m_taskStore;
+    delete m_sessionRegistry;
+    delete m_wordRender;
+    delete m_libreOfficeRender;
+}
+
+void MainWindow::applyConfig() {
+    m_tectonicPath = m_config.tectonicPath.isEmpty() ? resolveTectonicPath()
+                                                     : m_config.tectonicPath;
+    m_compileTimeoutMs = qMax(30, m_config.compileTimeoutSec) * 1000;
+    m_libraryManager.setMode(m_config.libraryScope == paper::LibraryScopeMode::Global
+                                 ? PaperStudio::Bib::LibraryManager::Mode::Global
+                                 : PaperStudio::Bib::LibraryManager::Mode::Project);
+    if (m_bibPanel) {
+        m_bibPanel->setEnabledSources(m_config.enabledSources);
+        m_bibPanel->setCacheTtlHours(m_config.cacheTtlHours);
+        applyLibraryScope();
+    }
+    if (m_autoSaveTimer) {
+        m_autoSaveTimer->stop();
+        if (m_config.autoSaveEnabled) {
+            m_autoSaveTimer->start(qMax(10, m_config.autoSaveIntervalSec) * 1000);
+        }
+    }
+    applySyncConfig();
+    applyCollaborationConfig();
+}
+
+void MainWindow::applySyncConfig() {
+    // 配置变更时重建 provider：每种后端共用 SyncProvider 抽象。
+    delete m_syncProvider;
+    m_syncProvider = nullptr;
+    m_syncManager.setProvider(nullptr);
+
+    const QString backend = m_config.syncBackend.trimmed().toLower();
+    if (backend == QStringLiteral("webdav")) {
+        if (m_config.webdavUrl.trimmed().isEmpty()) {
+            setStatus(QStringLiteral("同步未配置：WebDAV URL 为空"));
+            return;
+        }
+        paper::sync::WebDAVConfig cfg;
+        cfg.url = m_config.webdavUrl.trimmed();
+        cfg.username = m_config.webdavUsername;
+        cfg.password = qEnvironmentVariable("PAPERSTUDIO_WEBDAV_PASSWORD",
+                                            m_config.webdavPassword);
+        cfg.bearerToken = qEnvironmentVariable("PAPERSTUDIO_WEBDAV_TOKEN",
+                                               m_config.webdavBearerToken);
+        cfg.ignoreSslErrors = m_config.webdavIgnoreSslErrors;
+        cfg.timeoutMs = m_config.syncTimeoutMs;
+        m_syncProvider = new paper::sync::WebDAVSyncProvider(cfg);
+    } else if (backend == QStringLiteral("s3")) {
+        if (m_config.s3Endpoint.trimmed().isEmpty() || m_config.s3Bucket.trimmed().isEmpty()) {
+            setStatus(QStringLiteral("同步未配置：S3 Endpoint / Bucket 为空"));
+            return;
+        }
+        paper::sync::S3Config cfg;
+        cfg.endpoint = m_config.s3Endpoint.trimmed();
+        cfg.region = m_config.s3Region.trimmed();
+        cfg.bucket = m_config.s3Bucket.trimmed();
+        cfg.accessKey = m_config.s3AccessKey;
+        cfg.secretKey = qEnvironmentVariable("PAPERSTUDIO_S3_SECRET_KEY",
+                                             m_config.s3SecretKey);
+        cfg.sessionToken = qEnvironmentVariable("PAPERSTUDIO_S3_SESSION_TOKEN",
+                                                m_config.s3SessionToken);
+        cfg.prefix = m_config.s3Prefix;
+        cfg.usePathStyle = m_config.s3UsePathStyle;
+        cfg.ignoreSslErrors = m_config.s3IgnoreSslErrors;
+        cfg.timeoutMs = m_config.syncTimeoutMs;
+        m_syncProvider = new paper::sync::S3SyncProvider(cfg);
+    } else if (!m_config.syncRootDir.isEmpty()) {
+        m_syncProvider = new paper::sync::LocalSyncProvider(m_config.syncRootDir);
+    }
+
+    if (m_syncProvider) {
+        m_syncManager.setProvider(m_syncProvider);
+    } else {
+        m_syncManager.setProvider(nullptr);  // 内部置为 Idle「同步未配置」
+    }
+}
+
+void MainWindow::applyCollaborationConfig() {
+    delete m_collabTimer;
+    m_collabTimer = nullptr;
+    delete m_collabProvider;
+    m_collabProvider = nullptr;
+    delete m_wsCollab;
+    m_wsCollab = nullptr;
+    delete m_crdt;
+    m_crdt = nullptr;
+    m_collabSeq = 0;
+    m_applyingRemote = false;
+
+    if (!m_config.collaborationEnabled || m_config.collaborationUrl.trimmed().isEmpty()) {
+        m_lastCollabText.clear();
+        return;
+    }
+
+    m_collabSiteId = m_config.collaborationUserId.trimmed();
+    if (m_collabSiteId.isEmpty()) m_collabSiteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+
+    paper::sync::CollaborationConfig cfg;
+    cfg.serverUrl = m_config.collaborationUrl.trimmed();
+    cfg.token = qEnvironmentVariable("PAPERSTUDIO_COLLAB_TOKEN", m_config.collaborationToken);
+    cfg.userId = m_collabSiteId;
+    cfg.displayName = m_config.collaborationDisplayName.isEmpty()
+                          ? m_collabSiteId : m_config.collaborationDisplayName;
+    cfg.color = m_config.collaborationColor;
+    cfg.timeoutMs = m_config.syncTimeoutMs;
+    cfg.ignoreSslErrors = m_config.collaborationIgnoreSslErrors;
+
+    m_crdt = new paper::CrdtDocument(m_collabSiteId);
+    m_crdt->initialize(activeModel()->source());
+    m_lastCollabText = activeModel()->source();
+
+    if (m_config.collaborationRealtime) {
+        // v5.0：WebSocket 实时通道。ops/presence 由服务端主动推送，轮询仅用于发布光标。
+        paper::sync::WebSocketConfig wsConfig;
+        wsConfig.serverUrl = cfg.serverUrl;
+        wsConfig.token = cfg.token;
+        wsConfig.userId = cfg.userId;
+        wsConfig.displayName = cfg.displayName;
+        wsConfig.color = cfg.color;
+        wsConfig.timeoutMs = cfg.timeoutMs;
+        wsConfig.ignoreSslErrors = cfg.ignoreSslErrors;
+        m_wsCollab = new paper::sync::WebSocketCollaborationProvider(wsConfig, this);
+        connect(m_wsCollab, &paper::sync::WebSocketCollaborationProvider::connected,
+                this, &MainWindow::onWsConnected);
+        connect(m_wsCollab, &paper::sync::WebSocketCollaborationProvider::disconnected,
+                this, &MainWindow::onWsDisconnected);
+        connect(m_wsCollab, &paper::sync::WebSocketCollaborationProvider::opsReceived,
+                this, &MainWindow::onWsOpsReceived);
+        connect(m_wsCollab, &paper::sync::WebSocketCollaborationProvider::presenceReceived,
+                this, &MainWindow::onWsPresenceReceived);
+        connect(m_wsCollab, &paper::sync::WebSocketCollaborationProvider::snapshotReceived,
+                this, &MainWindow::onWsSnapshotReceived);
+        connect(m_wsCollab, &paper::sync::WebSocketCollaborationProvider::errorOccurred,
+                this, &MainWindow::onWsError);
+        connect(m_wsCollab, &paper::sync::WebSocketCollaborationProvider::operationsAcknowledged,
+                this, &MainWindow::onWsAck);
+        connect(m_wsCollab, &paper::sync::WebSocketCollaborationProvider::baselineUpdated,
+                this, &MainWindow::onWsBaselineUpdated);
+        connect(m_wsCollab, &paper::sync::WebSocketCollaborationProvider::snapshotRejected,
+                this, &MainWindow::onWsSnapshotRejected);
+        m_wsCollab->connectToRoom(collaborationDocId(), m_collabSeq);
+        m_lastSnapshotAtMs = QDateTime::currentMSecsSinceEpoch();
+    } else {
+        // 降级：v4.0 HTTP 轮询通道。
+        m_collabProvider = new paper::sync::HttpCollaborationProvider(cfg);
+    }
+
+    m_collabTimer = new QTimer(this);
+    connect(m_collabTimer, &QTimer::timeout, this, &MainWindow::onCollaborationPoll);
+    m_collabTimer->start(qBound(1, m_config.collaborationPollSec, 60) * 1000);
+}
+
+QString MainWindow::collaborationDocId() const {
+    return m_currentFile.isEmpty() ? QStringLiteral("untitled") : m_currentFile;
+}
+
+void MainWindow::publishLocalCrdtChange() {
+    if ((!m_collabProvider && !m_wsCollab) || !m_crdt || m_applyingRemote) return;
+    const QString current = activeModel()->source();
+    if (current == m_lastCollabText) return;
+
+    const QVector<paper::CrdtOperation> ops = m_crdt->diffToOperations(current);
+    if (m_crdt->text() != current) {
+        m_crdt->applyRemote(ops);  // diffToOperations 只计算；若实现已本地应用则不会进入这里
+    }
+    m_lastCollabText = current;
+    if (ops.isEmpty()) return;
+
+    if (m_wsCollab) {
+        m_opsSinceSnapshot += ops.size();
+        m_wsCollab->submitOperations(ops);  // 实时推送，无同步返回值
+    } else if (m_collabProvider) {
+        const qint64 seq = m_collabProvider->submitOperations(collaborationDocId(), ops);
+        if (seq > 0) m_collabSeq = qMax(m_collabSeq, seq);
+    }
+}
+
+void MainWindow::applyRemoteDocument(const QString& source, const QString& reason) {
+    if (source == activeModel()->source()) return;
+    m_applyingRemote = true;
+    activeModel()->replaceAll(source, reason);
+    m_sourceEditor->setSourceSilently(source);
+    m_visualEditor->renderProjection();
+    m_lastCollabText = source;
+    m_dirty = true;
+    updateTitle();
+    onHealthCheck();
+    refreshAllPanels();
+    m_applyingRemote = false;
+}
+
+void MainWindow::onCollaborationPoll() {
+    if (!m_crdt || m_applyingRemote) return;
+    if (m_wsCollab) {
+        // 实时模式：轮询只用于发布本地光标；ops 与 snapshot 由 WS 信号驱动。
+        paper::sync::Presence presence;
+        presence.userId = m_collabSiteId;
+        presence.displayName = m_config.collaborationDisplayName.isEmpty()
+                                   ? m_collabSiteId : m_config.collaborationDisplayName;
+        presence.color = QColor(m_config.collaborationColor);
+        presence.filePath = collaborationDocId();
+        const bool sourceMode = activeController()->mode() == paper::EditMode::Source;
+        presence.cursorPos = sourceMode ? m_sourceEditor->textCursor().position()
+                                        : m_visualEditor->viewCursorToSource();
+        presence.anchorPos = presence.cursorPos;
+        presence.lastSeenMs = QDateTime::currentMSecsSinceEpoch();
+        m_wsCollab->publishPresence(presence);
+        maybeUploadCollabSnapshot();
+        return;
+    }
+    if (!m_collabProvider) return;
+
+    paper::sync::Presence presence;
+    presence.userId = m_collabSiteId;
+    presence.displayName = m_config.collaborationDisplayName.isEmpty()
+                               ? m_collabSiteId : m_config.collaborationDisplayName;
+    presence.color = QColor(m_config.collaborationColor);
+    presence.filePath = collaborationDocId();
+    const bool sourceMode = activeController()->mode() == paper::EditMode::Source;
+    presence.cursorPos = sourceMode ? m_sourceEditor->textCursor().position()
+                                    : m_visualEditor->viewCursorToSource();
+    presence.anchorPos = presence.cursorPos;
+    presence.lastSeenMs = QDateTime::currentMSecsSinceEpoch();
+    m_collabProvider->publishPresence(presence);
+
+    qint64 latest = m_collabSeq;
+    const QVector<paper::CrdtOperation> ops =
+        m_collabProvider->fetchOperations(collaborationDocId(), m_collabSeq, &latest);
+    m_collabSeq = qMax(m_collabSeq, latest);
+    if (ops.isEmpty()) return;
+
+    m_crdt->applyRemote(ops);
+    const QString merged = m_crdt->text();
+    if (merged != activeModel()->source()) {
+        applyRemoteDocument(merged, QStringLiteral("remote-collab"));
+        setStatus(QStringLiteral("已合并 %1 条远端协作操作").arg(ops.size()));
+    }
+}
+
+void MainWindow::onWsConnected() {
+    setStatus(QStringLiteral("实时协作已连接"));
+}
+
+void MainWindow::onWsDisconnected(const QString& reason) {
+    setStatus(QStringLiteral("实时协作断开：%1").arg(reason.isEmpty() ? QStringLiteral("未知原因") : reason));
+}
+
+void MainWindow::onWsError(const QString& message) {
+    setStatus(QStringLiteral("协作错误：%1").arg(message));
+}
+
+void MainWindow::onWsSnapshotReceived(const QString& text, qint64 seq) {
+    if (m_applyingRemote || !m_crdt) return;
+    if (seq <= m_collabSeq) return;  // 快照不比已应用状态新，避免回退
+    const bool localUnsynced = !m_lastCollabText.isEmpty()
+        && m_lastCollabText != activeModel()->source();
+    if (localUnsynced) {
+        // 服务端快照会整篇覆盖本地；本地有未同步修改时先保留本地内容，
+        // 也不推进基线，避免后续增量操作落在被压缩掉的旧状态上。
+        setStatus(QStringLiteral("收到协作快照，但本地有未同步修改，已保留本地内容"));
+        return;
+    }
+    m_collabSeq = qMax(m_collabSeq, seq);
+    // 空文档也是合法快照，不能因为 text 为空就跳过应用。
+    // 服务端快照作为基线：重置 CRDT 后再应用，避免与本地初始化状态冲突。
+    m_crdt->initialize(text);
+    applyRemoteDocument(text, QStringLiteral("remote-snapshot"));
+    m_opsSinceSnapshot = 0;
+    setStatus(QStringLiteral("已同步协作快照（seq %1）").arg(seq));
+}
+
+void MainWindow::maybeUploadCollabSnapshot() {
+    if (!m_wsCollab || !m_wsCollab->isConnected() || !m_wsCollab->isIdle()) return;
+    if (m_opsSinceSnapshot <= 0) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const bool byCount = m_opsSinceSnapshot >= 50;
+    const bool byTime = m_lastSnapshotAtMs > 0 && now - m_lastSnapshotAtMs >= 30000;
+    if (!byCount && !byTime) return;
+    const QString source = activeModel()->source();
+    if (source.isEmpty()) return;
+    if (m_wsCollab->uploadSnapshot(source, m_collabSeq)) {
+        m_opsSinceSnapshot = 0;
+        m_lastSnapshotAtMs = now;
+        setStatus(QStringLiteral("已上传协作快照（baseSeq %1）").arg(m_collabSeq));
+    }
+}
+
+void MainWindow::onWsAck(qint64 seq) {
+    m_collabSeq = qMax(m_collabSeq, seq);
+}
+
+void MainWindow::onWsBaselineUpdated(qint64 seq) {
+    // 其他客户端上传了快照：只推进基线 seq，不覆盖本地文档。
+    m_collabSeq = qMax(m_collabSeq, seq);
+}
+
+void MainWindow::onWsSnapshotRejected(qint64 latestSeq) {
+    Q_UNUSED(latestSeq);
+    setStatus(QStringLiteral("协作快照基线已过期，正在重新同步"));
+    if (m_wsCollab) {
+        m_collabSeq = 0;
+        m_opsSinceSnapshot = 0;
+        m_wsCollab->resync();
+    }
+}
+
+void MainWindow::onWsOpsReceived(const QVector<paper::CrdtOperation>& ops, qint64 seq,
+                                 const QString& fromUserId) {
+    if (!m_crdt || m_applyingRemote || ops.isEmpty()) return;
+    if (fromUserId == m_collabSiteId) return;  // 忽略自己广播回来的操作
+    m_collabSeq = qMax(m_collabSeq, seq);
+    m_crdt->applyRemote(ops);
+    const QString merged = m_crdt->text();
+    if (merged != activeModel()->source()) {
+        applyRemoteDocument(merged, QStringLiteral("remote-collab"));
+        setStatus(QStringLiteral("已合并 %1 条远端协作操作").arg(ops.size()));
+    }
+}
+
+void MainWindow::onWsPresenceReceived(const QVector<paper::sync::Presence>& presence) {
+    // 远端光标目前以状态栏提示体现；presence 数据结构已接入，后续可渲染为多选区。
+    if (presence.isEmpty()) return;
+    QStringList names;
+    for (const auto& p : presence) {
+        if (p.userId != m_collabSiteId) names << (p.displayName.isEmpty() ? p.userId : p.displayName);
+    }
+    if (!names.isEmpty()) {
+        setStatus(QStringLiteral("在线协作者：%1").arg(names.join(QStringLiteral("、"))));
+    }
+}
+
+void MainWindow::onSyncStateChanged(paper::sync::SyncState state, const QString& message) {
+    if (!m_syncLabel) return;
+    QString icon;
+    switch (state) {
+    case paper::sync::SyncState::Idle: icon = QStringLiteral("○"); break;
+    case paper::sync::SyncState::Syncing: icon = QStringLiteral("↻"); break;
+    case paper::sync::SyncState::UpToDate: icon = QStringLiteral("●"); break;
+    case paper::sync::SyncState::Offline: icon = QStringLiteral("⚠"); break;
+    case paper::sync::SyncState::Conflict: icon = QStringLiteral("⚠"); break;
+    case paper::sync::SyncState::Error: icon = QStringLiteral("✖"); break;
+    }
+    m_syncLabel->setText(QStringLiteral("同步：%1 %2").arg(icon, message));
+    m_syncLabel->setToolTip(message);
+}
+
+void MainWindow::onSyncNow() {
+    if (!m_syncManager.enabled() || m_currentFile.isEmpty()) {
+        setStatus(QStringLiteral("同步未配置或未打开文件"));
+        return;
+    }
+    const QByteArray content = activeModel()->source().toUtf8();
+    const QFileInfo fi(m_currentFile);
+    const QString remotePath = fi.fileName();
+    qint64 baseRevision = -1;
+    if (m_syncProvider) {
+        const paper::sync::RemoteFile remote = m_syncProvider->fetch(remotePath);
+        if (!remote.path.isEmpty()) baseRevision = remote.revision;
+    }
+    const paper::sync::SyncResult result =
+        m_syncManager.syncDocument(remotePath, content, baseRevision);
+    setStatus(result.ok ? QStringLiteral("同步成功：%1").arg(remotePath)
+                        : QStringLiteral("同步：%1").arg(result.message));
+}
+
+void MainWindow::applyLibraryScope() {
+    const PaperStudio::Bib::LibraryScope scope = m_libraryManager.activeScope();
+    m_library.setPaths(scope.bibPath, scope.metaPath);
+    ensureSeedEntries();
+    m_bibPanel->setCachePath(scope.cachePath);
+    m_bibPanel->refreshLocal();
+    m_bibPanel->setStatus(QStringLiteral("%1 · %2 条")
+                              .arg(scope.label)
+                              .arg(m_library.all().size()));
+    onHealthCheck();
+}
+
+void MainWindow::setupLibrary() {
+    const PaperStudio::Bib::LibraryState state = m_library.load();
+    if (!state.issues.isEmpty()) {
+        // 解析问题不阻塞启动，等待用户在文献面板中处理。
+    }
+    ensureSeedEntries();
+}
+
+void MainWindow::ensureSeedEntries() {
+    if (!m_config.seedDemoEntries) return;
+    bool changed = false;
+    for (const PaperStudio::Bib::BibEntry& entry :
+         PaperStudio::Bib::SeedLibrary::entries()) {
+        // 同 key 的用户条目永远优先：只补齐缺失项，绝不覆盖。
+        if (m_library.get(entry.key) == nullptr) {
+            m_library.add(entry, false);
+            changed = true;
+        }
+    }
+    if (changed) m_library.save();
+}
+
+QString MainWindow::resolveTectonicPath() const {
+    const QString fromEnv = qEnvironmentVariable("PAPERSTUDIO_TECTONIC");
+    if (!fromEnv.isEmpty() && QFileInfo::exists(fromEnv)) return fromEnv;
+
+    const QString appDir = QCoreApplication::applicationDirPath();
+    // v5.0 跨平台：Windows 打包用 msvc/tectonic.exe；macOS/Linux 统一放 bin/tectonic。
+    // 同时保留 PATH 兜底（"tectonic"），让 Homebrew / 系统包管理器安装的版本可用。
+#if defined(Q_OS_WIN)
+    const QString bundled = QStringLiteral("tools/tectonic/msvc/tectonic.exe");
+#else
+    const QString bundled = QStringLiteral("tools/tectonic/bin/tectonic");
+#endif
+    const QStringList candidates = {
+        appDir + QStringLiteral("/../../") + bundled,
+        appDir + QStringLiteral("/../") + bundled,
+        appDir + QStringLiteral("/") + bundled,
+        QDir::current().absoluteFilePath(bundled),
+#if defined(Q_OS_MACOS)
+        QStringLiteral("/opt/homebrew/bin/tectonic"),  // Apple Silicon Homebrew
+        QStringLiteral("/usr/local/bin/tectonic"),      // Intel Homebrew
+#endif
+#if defined(Q_OS_LINUX)
+        QStringLiteral("/usr/bin/tectonic"),
+        QStringLiteral("/usr/local/bin/tectonic"),
+#endif
+    };
+    for (const QString& candidate : candidates) {
+        if (QFileInfo::exists(candidate)) return QFileInfo(candidate).absoluteFilePath();
+    }
+    return QStringLiteral("tectonic");
+}
+
+QString MainWindow::buildWorkDir() const {
+    if (!m_currentFile.isEmpty()) {
+        return QFileInfo(m_currentFile).absoluteDir()
+            .absoluteFilePath(QStringLiteral(".paperstudio-build"));
+    }
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+        .absoluteFilePath(QStringLiteral("paperstudio-scratch"));
+}
+
+void MainWindow::createActions() {
+    m_actSource = new QAction(QStringLiteral("源码模式"), this);
+    m_actSource->setCheckable(true);
+    m_actSource->setChecked(true);
+    connect(m_actSource, &QAction::triggered, this, [this]() { setViewMode(0); });
+
+    m_actVisual = new QAction(QStringLiteral("可视化模式"), this);
+    m_actVisual->setCheckable(true);
+    connect(m_actVisual, &QAction::triggered, this, [this]() { setViewMode(1); });
+
+    m_actToggleCompare = new QAction(QStringLiteral("收起/展开可视化对照"), this);
+    m_actToggleCompare->setCheckable(true);
+    m_actToggleCompare->setToolTip(QStringLiteral("在源码模式下收起或展开下方可视化对照窗格"));
+    connect(m_actToggleCompare, &QAction::triggered, this, &MainWindow::onToggleComparePane);
+
+    m_actTriPane = new QAction(QStringLiteral("源码 + PDF 分屏"), this);
+    m_actTriPane->setCheckable(true);
+    m_actTriPane->setChecked(m_config.latexTriPaneEnabled);
+    m_actTriPane->setToolTip(QStringLiteral("LaTeX 模式下在大纲之外显示源码与 PDF 双栏"));
+    connect(m_actTriPane, &QAction::triggered, this, &MainWindow::onToggleTriPane);
+
+    m_actTaskWorkbench = new QAction(QStringLiteral("任务工作台"), this);
+    m_actTaskWorkbench->setCheckable(true);
+    m_actTaskWorkbench->setToolTip(QStringLiteral("任务看板与多文档工作区"));
+    connect(m_actTaskWorkbench, &QAction::triggered, this, &MainWindow::onToggleTaskWorkbench);
+
+    m_viewModeGroup = new QActionGroup(this);
+    m_viewModeGroup->setExclusive(true);
+    m_viewModeGroup->addAction(m_actSource);
+    m_viewModeGroup->addAction(m_actVisual);
+
+    m_actCompile = new QAction(QStringLiteral("编译 PDF"), this);
+    m_actCompile->setShortcut(QKeySequence(QStringLiteral("Ctrl+Return")));
+    connect(m_actCompile, &QAction::triggered, this, &MainWindow::onCompile);
+
+    m_actBibliography = new QAction(QStringLiteral("文献面板"), this);
+    m_actBibliography->setCheckable(true);
+    m_actBibliography->setChecked(true);
+
+    m_actPdf = new QAction(QStringLiteral("PDF 预览"), this);
+    m_actPdf->setCheckable(true);
+    m_actPdf->setChecked(true);
+
+    QMenu* fileMenu = menuBar()->addMenu(QStringLiteral("文件"));
+    QAction* open = fileMenu->addAction(QStringLiteral("打开 .tex…"));
+    open->setShortcut(QKeySequence::Open);
+    connect(open, &QAction::triggered, this, &MainWindow::onOpenFile);
+    m_recentMenu = fileMenu->addMenu(QStringLiteral("最近文件"));
+    updateRecentMenu();
+    connect(m_recentMenu, &QMenu::aboutToShow, this, &MainWindow::updateRecentMenu);
+    QAction* save = fileMenu->addAction(QStringLiteral("保存"));
+    save->setShortcut(QKeySequence::Save);
+    connect(save, &QAction::triggered, this, &MainWindow::onSaveFile);
+    QAction* saveVersion = fileMenu->addAction(QStringLiteral("保存版本…"));
+    saveVersion->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
+    connect(saveVersion, &QAction::triggered, this, &MainWindow::onSaveVersion);
+    QAction* history = fileMenu->addAction(QStringLiteral("版本历史…"));
+    connect(history, &QAction::triggered, this, &MainWindow::onVersionHistory);
+    fileMenu->addSeparator();
+    QAction* importBib = fileMenu->addAction(QStringLiteral("导入 .bib 到本地库…"));
+    connect(importBib, &QAction::triggered, this, [this]() {
+        const QString path = QFileDialog::getOpenFileName(
+            this, QStringLiteral("导入 BibTeX 文件"), QString(),
+            QStringLiteral("BibTeX (*.bib);;所有文件 (*.*)"));
+        if (path.isEmpty()) return;
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) {
+            QMessageBox::warning(this, QStringLiteral("导入失败"), f.errorString());
+            return;
+        }
+        const PaperStudio::Bib::ParseResult parsed =
+            PaperStudio::Bib::parseBib(QString::fromUtf8(f.readAll()));
+        f.close();
+        int added = 0;
+        for (const PaperStudio::Bib::BibEntry& e : parsed.entries) {
+            if (m_library.add(e).action == QStringLiteral("added")) ++added;
+        }
+        m_library.save();
+        m_bibPanel->refreshLocal();
+        setStatus(QStringLiteral("导入 %1 条，新增 %2 条").arg(parsed.entries.size()).arg(added));
+        onHealthCheck();
+    });
+    fileMenu->addSeparator();
+    QAction* exportDocx = fileMenu->addAction(QStringLiteral("导出为 Word (.docx)…"));
+    connect(exportDocx, &QAction::triggered, this, &MainWindow::onExportDocx);
+    QAction* importDocx = fileMenu->addAction(QStringLiteral("从 Word 导入 (.docx)…"));
+    connect(importDocx, &QAction::triggered, this, &MainWindow::onImportDocx);
+    fileMenu->addSeparator();
+    QAction* templateStyle = fileMenu->addAction(QStringLiteral("模板与样式…"));
+    connect(templateStyle, &QAction::triggered, this, &MainWindow::onTemplateStyle);
+    fileMenu->addSeparator();
+    QAction* submission = fileMenu->addAction(QStringLiteral("导出投稿包 (.zip)…"));
+    submission->setObjectName(QStringLiteral("exportSubmissionPackage"));
+    connect(submission, &QAction::triggered, this, &MainWindow::onExportSubmission);
+
+    QMenu* editMenu = menuBar()->addMenu(QStringLiteral("编辑"));
+    QAction* undo = editMenu->addAction(QStringLiteral("撤销"));
+    undo->setShortcut(QKeySequence::Undo);
+    connect(undo, &QAction::triggered, this, &MainWindow::onUndo);
+    QAction* redo = editMenu->addAction(QStringLiteral("重做"));
+    redo->setShortcut(QKeySequence::Redo);
+    connect(redo, &QAction::triggered, this, &MainWindow::onRedo);
+    editMenu->addSeparator();
+    QAction* settings = editMenu->addAction(QStringLiteral("设置…"));
+    connect(settings, &QAction::triggered, this, &MainWindow::onSettings);
+
+    QMenu* bibMenu = menuBar()->addMenu(QStringLiteral("文献"));
+    bibMenu->addAction(m_actBibliography);
+    QAction* check = bibMenu->addAction(QStringLiteral("检查引用断链"));
+    connect(check, &QAction::triggered, this, &MainWindow::onCheckLinksExplicit);
+
+    QMenu* compileMenu = menuBar()->addMenu(QStringLiteral("编译"));
+    compileMenu->addAction(m_actCompile);
+
+    QMenu* syncMenu = menuBar()->addMenu(QStringLiteral("同步"));
+    QAction* syncNow = syncMenu->addAction(QStringLiteral("立即同步"));
+    syncNow->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Y")));
+    connect(syncNow, &QAction::triggered, this, &MainWindow::onSyncNow);
+    syncMenu->addSeparator();
+    QAction* collabPanel = syncMenu->addAction(QStringLiteral("协作面板…"));
+    collabPanel->setObjectName(QStringLiteral("openCollaborationPanel"));
+    connect(collabPanel, &QAction::triggered, this, &MainWindow::onCollaborationPanel);
+
+    QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("帮助"));
+    m_actCheckUpdate = helpMenu->addAction(QStringLiteral("检查更新…"));
+    connect(m_actCheckUpdate, &QAction::triggered, this, &MainWindow::onCheckUpdate);
+
+    helpMenu->addSeparator();
+    QAction* actAbout = helpMenu->addAction(QStringLiteral("关于 Thesium…"));
+    connect(actAbout, &QAction::triggered, this, []() {
+        const QString ver = QCoreApplication::applicationVersion();
+        QMessageBox::about(nullptr, QStringLiteral("关于 Thesium"),
+            QStringLiteral("<div align='center'>"
+              "<img src=':/icons/paperstudio-64.png' width='64' height='64'><br>"
+              "<h2 style='margin:8px 0 4px;'>Thesium</h2>"
+              "<p style='color:#64748b;margin:0;'>论文专用原生桌面编辑器</p>"
+              "<p style='color:#64748b;margin:4px 0 0;'>版本 %1</p>"
+              "<p style='margin:12px 0 0;'>像 Word 一样写，像 LaTeX 一样排，文献不用离开编辑器。</p>"
+              "</div>").arg(ver));
+    });
+
+    QMenu* viewMenu = menuBar()->addMenu(QStringLiteral("视图"));
+    viewMenu->addAction(m_actSource);
+    viewMenu->addAction(m_actVisual);
+    viewMenu->addAction(m_actToggleCompare);
+    viewMenu->addAction(m_actTriPane);
+    viewMenu->addAction(m_actTaskWorkbench);
+    viewMenu->addSeparator();
+    QAction* editNode = viewMenu->addAction(QStringLiteral("编辑当前节点…"));
+    editNode->setShortcut(QKeySequence(QStringLiteral("F2")));
+    connect(editNode, &QAction::triggered, this, &MainWindow::onEditCurrentNode);
+    QAction* insertNode = viewMenu->addAction(QStringLiteral("在当前节点后插入…"));
+    connect(insertNode, &QAction::triggered, this, &MainWindow::onInsertCurrentNode);
+    viewMenu->addSeparator();
+    viewMenu->addAction(m_actPdf);
+
+    QToolBar* toolbar = addToolBar(QStringLiteral("主工具栏"));
+    toolbar->setObjectName(QStringLiteral("mainToolbar"));
+    toolbar->addAction(m_actSource);
+    toolbar->addAction(m_actVisual);
+    toolbar->addSeparator();
+    toolbar->addAction(m_actCompile);
+    toolbar->addSeparator();
+    toolbar->addAction(m_actBibliography);
+    toolbar->addAction(m_actPdf);
+    toolbar->addAction(m_actTriPane);
+    toolbar->addAction(m_actTaskWorkbench);
+    toolbar->addSeparator();
+    m_syncLabel = new QLabel(QStringLiteral("同步：未配置"), this);
+    m_syncLabel->setObjectName(QStringLiteral("syncLabel"));
+    toolbar->addWidget(m_syncLabel);
+    m_statusLabel = new QLabel(this);
+    m_statusLabel->setObjectName(QStringLiteral("statusLabel"));
+    toolbar->addWidget(m_statusLabel);
+
+    // 语义化工具栏按钮：QSS 用主按钮样式突出「编译 PDF」
+    if (auto* b = qobject_cast<QToolButton*>(toolbar->widgetForAction(m_actCompile))) {
+        b->setObjectName(QStringLiteral("compileButton"));
+    }
+    if (auto* b = qobject_cast<QToolButton*>(toolbar->widgetForAction(m_actSource))) {
+        b->setObjectName(QStringLiteral("modeSource"));
+    }
+    if (auto* b = qobject_cast<QToolButton*>(toolbar->widgetForAction(m_actVisual))) {
+        b->setObjectName(QStringLiteral("modeVisual"));
+    }
+
+    // ---- WPS 风格多页签 Ribbon：v5.3 起由 Word Shell 直接托管，不再挂主窗口工具栏 ----
+    m_ribbonBar = new paper::RibbonBar(nullptr);
+
+    auto addFmt = [this](int tab, const QString& group, const QString& text,
+                         const QString& name, paper::VisualEditor::FormatKind kind) {
+        QAction* a = m_ribbonBar->addAction(tab, group, text, name, true);
+        connect(a, &QAction::triggered, this,
+                [this, kind]() { m_visualEditor->applyFormat(kind); });
+        return a;
+    };
+
+    // 开始：字体 / 段落 / 编辑
+    addFmt(0, QStringLiteral("字体"), QStringLiteral("B"),
+           QStringLiteral("formatBold"), paper::VisualEditor::FormatKind::Bold);
+    addFmt(0, QStringLiteral("字体"), QStringLiteral("I"),
+           QStringLiteral("formatItalic"), paper::VisualEditor::FormatKind::Italic);
+    addFmt(0, QStringLiteral("字体"), QStringLiteral("U"),
+           QStringLiteral("formatUnderline"), paper::VisualEditor::FormatKind::Underline);
+    QComboBox* style = m_ribbonBar->addComboBox(
+        0, QStringLiteral("字体"), QStringLiteral("formatStyleCombo"),
+        {QStringLiteral("正文"), QStringLiteral("标题 1"), QStringLiteral("标题 2"),
+         QStringLiteral("标题 3"), QStringLiteral("标题 4"), QStringLiteral("标题 5"),
+         QStringLiteral("标题 6")});
+    connect(style, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (!m_visualEditor || idx < 0 || idx > 6) return;
+        static const paper::VisualEditor::FormatKind kinds[7] = {
+            paper::VisualEditor::FormatKind::Normal, paper::VisualEditor::FormatKind::H1,
+            paper::VisualEditor::FormatKind::H2, paper::VisualEditor::FormatKind::H3,
+            paper::VisualEditor::FormatKind::H4, paper::VisualEditor::FormatKind::H5,
+            paper::VisualEditor::FormatKind::H6};
+        m_visualEditor->applyFormat(kinds[idx]);
+    });
+    QComboBox* size = m_ribbonBar->addComboBox(
+        0, QStringLiteral("字体"), QStringLiteral("formatFontSizeCombo"),
+        {QStringLiteral("9"), QStringLiteral("10"), QStringLiteral("11"), QStringLiteral("12"),
+         QStringLiteral("14"), QStringLiteral("16"), QStringLiteral("18"), QStringLiteral("24")});
+    size->setCurrentIndex(2);
+    connect(size, &QComboBox::currentIndexChanged, this, [this, size](int) {
+        if (m_visualEditor) {
+            m_visualEditor->applyFormat(paper::VisualEditor::FormatKind::Size,
+                                        size->currentText().toInt());
+        }
+    });
+    QAction* color = m_ribbonBar->addAction(0, QStringLiteral("字体"), QStringLiteral("颜色"),
+                                            QStringLiteral("formatColorButton"));
+    connect(color, &QAction::triggered, this, &MainWindow::onFormatColor);
+
+    addFmt(0, QStringLiteral("段落"), QStringLiteral("左对齐"),
+           QStringLiteral("formatAlignLeft"), paper::VisualEditor::FormatKind::AlignLeft);
+    addFmt(0, QStringLiteral("段落"), QStringLiteral("居中"),
+           QStringLiteral("formatAlignCenter"), paper::VisualEditor::FormatKind::AlignCenter);
+    addFmt(0, QStringLiteral("段落"), QStringLiteral("右对齐"),
+           QStringLiteral("formatAlignRight"), paper::VisualEditor::FormatKind::AlignRight);
+    addFmt(0, QStringLiteral("段落"), QStringLiteral("两端对齐"),
+           QStringLiteral("formatAlignJustify"), paper::VisualEditor::FormatKind::AlignJustify);
+    auto* lineSpacing = m_ribbonBar->addAction(0, QStringLiteral("段落"), QStringLiteral("1.5 倍行距"),
+                                               QStringLiteral("formatLineSpacing15"));
+    connect(lineSpacing, &QAction::triggered, this, [this]() {
+        m_visualEditor->applyFormat(paper::VisualEditor::FormatKind::LineSpacing, 1.5);
+    });
+    auto* doubleSpacing = m_ribbonBar->addAction(0, QStringLiteral("段落"), QStringLiteral("2 倍行距"),
+                                                 QStringLiteral("formatLineSpacing20"));
+    connect(doubleSpacing, &QAction::triggered, this, [this]() {
+        m_visualEditor->applyFormat(paper::VisualEditor::FormatKind::LineSpacing, 2.0);
+    });
+    auto* paraSpacing = m_ribbonBar->addAction(0, QStringLiteral("段落"), QStringLiteral("段间距…"),
+                                               QStringLiteral("formatParagraphSpacing"));
+    connect(paraSpacing, &QAction::triggered, this, [this]() {
+        bool ok = false;
+        const double pt = QInputDialog::getDouble(this, QStringLiteral("段间距"),
+                                                  QStringLiteral("段后间距（pt）"), 6.0, 0.0, 72.0,
+                                                  1, &ok);
+        if (ok) m_visualEditor->applyFormat(paper::VisualEditor::FormatKind::ParagraphSpacing, pt);
+    });
+    addFmt(0, QStringLiteral("段落"), QStringLiteral("项目列表"),
+           QStringLiteral("formatListBullet"), paper::VisualEditor::FormatKind::Bullet);
+    addFmt(0, QStringLiteral("段落"), QStringLiteral("编号列表"),
+           QStringLiteral("formatListNumber"), paper::VisualEditor::FormatKind::Number);
+
+    QAction* fmtUndo = m_ribbonBar->addAction(0, QStringLiteral("编辑"), QStringLiteral("撤销"),
+                                              QStringLiteral("formatUndo"));
+    connect(fmtUndo, &QAction::triggered, this, &MainWindow::onUndo);
+    QAction* fmtRedo = m_ribbonBar->addAction(0, QStringLiteral("编辑"), QStringLiteral("重做"),
+                                              QStringLiteral("formatRedo"));
+    connect(fmtRedo, &QAction::triggered, this, &MainWindow::onRedo);
+    QAction* findReplaceAction = m_ribbonBar->addAction(0, QStringLiteral("编辑"),
+                                                        QStringLiteral("查找替换"),
+                                                        QStringLiteral("formatFindReplace"));
+    connect(findReplaceAction, &QAction::triggered, this, [this]() {
+        if (!m_wordShell || !m_wordShell->findReplaceBar()) return;
+        m_wordShell->findReplaceBar()->setVisible(!m_wordShell->findReplaceBar()->isVisible());
+    });
+
+    // 插入：表格 / 图片 / 节点
+    QAction* table = m_ribbonBar->addAction(1, QStringLiteral("内容"), QStringLiteral("表格"),
+                                            QStringLiteral("insertTable"));
+    connect(table, &QAction::triggered, this, &MainWindow::onInsertTable);
+    QAction* image = m_ribbonBar->addAction(1, QStringLiteral("内容"), QStringLiteral("图片"),
+                                            QStringLiteral("insertImage"));
+    connect(image, &QAction::triggered, this, &MainWindow::onInsertImage);
+    QAction* ribbonInsertNode = m_ribbonBar->addAction(1, QStringLiteral("节点"), QStringLiteral("插入节点…"),
+                                                       QStringLiteral("insertNode"));
+    connect(ribbonInsertNode, &QAction::triggered, this, &MainWindow::onInsertCurrentNode);
+    QAction* exportWord = m_ribbonBar->addAction(1, QStringLiteral("Word"), QStringLiteral("导出 .docx"),
+                                                 QStringLiteral("fileExportDocx"));
+    connect(exportWord, &QAction::triggered, this, &MainWindow::onExportDocx);
+    QAction* importWord = m_ribbonBar->addAction(1, QStringLiteral("Word"), QStringLiteral("导入 .docx"),
+                                                 QStringLiteral("fileImportDocx"));
+    connect(importWord, &QAction::triggered, this, &MainWindow::onImportDocx);
+    QAction* imageSize = m_ribbonBar->addAction(1, QStringLiteral("图片"), QStringLiteral("图片尺寸…"),
+                                                QStringLiteral("insertImageSize"));
+    connect(imageSize, &QAction::triggered, this, &MainWindow::onEditImageSize);
+
+    // 页面：纸张观感 / 页边距 / PDF 适配
+    m_actRuler = m_ribbonBar->addAction(2, QStringLiteral("纸张"), QStringLiteral("标尺"),
+                                        QStringLiteral("pageRuler"), true);
+    connect(m_actRuler, &QAction::triggered, this,
+            [this](bool on) {
+                if (m_wordShell && m_wordShell->paperPage()) {
+                    m_wordShell->paperPage()->setRulerVisible(on);
+                }
+            });
+    m_actPageMargins = m_ribbonBar->addAction(2, QStringLiteral("纸张"), QStringLiteral("页边距"),
+                                              QStringLiteral("pageMargins"));
+    connect(m_actPageMargins, &QAction::triggered, this, &MainWindow::onChangePageMargins);
+    QAction* fitPage = m_ribbonBar->addAction(2, QStringLiteral("PDF 视图"), QStringLiteral("整页"),
+                                              QStringLiteral("pdfFitPage"));
+    connect(fitPage, &QAction::triggered, this, [this]() { m_pdfPreview->fitPage(); });
+    QAction* fitWidth = m_ribbonBar->addAction(2, QStringLiteral("PDF 视图"), QStringLiteral("适宽"),
+                                               QStringLiteral("pdfFitWidth"));
+    connect(fitWidth, &QAction::triggered, this, [this]() { m_pdfPreview->fitWidth(); });
+
+    // 引用：文献面板 / 断链检查 / 节点编辑
+    QAction* bib = m_ribbonBar->addAction(3, QStringLiteral("文献"), QStringLiteral("文献面板"),
+                                          QStringLiteral("refBibliography"));
+    connect(bib, &QAction::triggered, this, [this]() {
+        m_actBibliography->trigger();
+        m_sideTabs->setCurrentIndex(0);
+        m_sideDock->show();
+    });
+    QAction* health = m_ribbonBar->addAction(3, QStringLiteral("文献"), QStringLiteral("检查断链"),
+                                             QStringLiteral("refCheckLinks"));
+    connect(health, &QAction::triggered, this, &MainWindow::onCheckLinksExplicit);
+    QAction* crossRef = m_ribbonBar->addAction(3, QStringLiteral("引用"), QStringLiteral("交叉引用…"),
+                                               QStringLiteral("refInsertCrossRef"));
+    connect(crossRef, &QAction::triggered, this, &MainWindow::onInsertCrossRef);
+    QAction* ribbonEditNode = m_ribbonBar->addAction(3, QStringLiteral("节点"), QStringLiteral("编辑节点…"),
+                                                     QStringLiteral("refEditNode"));
+    connect(ribbonEditNode, &QAction::triggered, this, &MainWindow::onEditCurrentNode);
+
+    // 审阅：PDF 预览 / 更新检查
+    QAction* pdf = m_ribbonBar->addAction(4, QStringLiteral("校对"), QStringLiteral("PDF 预览"),
+                                          QStringLiteral("reviewPdf"));
+    connect(pdf, &QAction::triggered, this, [this]() {
+        m_actPdf->trigger();
+        m_sideTabs->setCurrentIndex(1);
+        m_sideDock->show();
+    });
+    QAction* update = m_ribbonBar->addAction(4, QStringLiteral("校对"), QStringLiteral("检查更新"),
+                                             QStringLiteral("reviewUpdate"));
+    connect(update, &QAction::triggered, this, &MainWindow::onCheckUpdate);
+    QAction* compare = m_ribbonBar->addAction(4, QStringLiteral("校对"), QStringLiteral("文档比较…"),
+                                              QStringLiteral("reviewCompare"));
+    connect(compare, &QAction::triggered, this, &MainWindow::onCompareDocument);
+    QAction* track = m_ribbonBar->addAction(4, QStringLiteral("校对"), QStringLiteral("修订标记…"),
+                                            QStringLiteral("reviewTrackChanges"));
+    connect(track, &QAction::triggered, this, &MainWindow::onTrackChanges);
+    QAction* fidelity = m_ribbonBar->addAction(4, QStringLiteral("校对"), QStringLiteral("保真复核…"),
+                                               QStringLiteral("reviewFidelity"));
+    connect(fidelity, &QAction::triggered, this, &MainWindow::onFidelityCheck);
+
+    // 视图：模式 / 对照窗格
+    QAction* sourceMode = m_ribbonBar->addAction(5, QStringLiteral("视图"), QStringLiteral("源码模式"),
+                                                 QStringLiteral("viewSource"), true);
+    sourceMode->setChecked(true);
+    connect(sourceMode, &QAction::triggered, this, [this]() { setViewMode(0); });
+    QAction* visualMode = m_ribbonBar->addAction(5, QStringLiteral("视图"), QStringLiteral("可视化模式"),
+                                                 QStringLiteral("viewVisual"), true);
+    connect(visualMode, &QAction::triggered, this, [this]() { setViewMode(1); });
+    QAction* showInSource = m_ribbonBar->addAction(5, QStringLiteral("视图"),
+                                                   QStringLiteral("在源码中显示"),
+                                                   QStringLiteral("viewShowInSource"));
+    connect(showInSource, &QAction::triggered, this, &MainWindow::onShowInSource);
+    m_ribbonBar->setSourceMode(false);
+}
+
+void MainWindow::createLayout() {
+    m_sourceEditor = new paper::SourceEditor(this);
+    m_visualEditor = new paper::VisualEditor(this);
+
+    // Office 常用快捷键：仅可视化视图有焦点时生效，避免源码模式误触发。
+    auto addFmtShortcut = [this](const QString& key, paper::VisualEditor::FormatKind kind) {
+        auto* sc = new QShortcut(QKeySequence(key), m_visualEditor);
+        sc->setContext(Qt::WidgetShortcut);
+        connect(sc, &QShortcut::activated, this,
+                [this, kind]() { m_visualEditor->applyFormat(kind); });
+    };
+    addFmtShortcut(QStringLiteral("Ctrl+B"), paper::VisualEditor::FormatKind::Bold);
+    addFmtShortcut(QStringLiteral("Ctrl+I"), paper::VisualEditor::FormatKind::Italic);
+    addFmtShortcut(QStringLiteral("Ctrl+U"), paper::VisualEditor::FormatKind::Underline);
+    addFmtShortcut(QStringLiteral("Ctrl+1"), paper::VisualEditor::FormatKind::H1);
+    addFmtShortcut(QStringLiteral("Ctrl+2"), paper::VisualEditor::FormatKind::H2);
+    addFmtShortcut(QStringLiteral("Ctrl+3"), paper::VisualEditor::FormatKind::H3);
+    addFmtShortcut(QStringLiteral("Ctrl+L"), paper::VisualEditor::FormatKind::AlignLeft);
+    addFmtShortcut(QStringLiteral("Ctrl+E"), paper::VisualEditor::FormatKind::AlignCenter);
+    addFmtShortcut(QStringLiteral("Ctrl+R"), paper::VisualEditor::FormatKind::AlignRight);
+    addFmtShortcut(QStringLiteral("Ctrl+Shift+7"), paper::VisualEditor::FormatKind::Bullet);
+    addFmtShortcut(QStringLiteral("Ctrl+Shift+8"), paper::VisualEditor::FormatKind::Number);
+
+    connect(m_visualEditor, &QTextEdit::selectionChanged,
+            this, &MainWindow::updateFormatToolbarState);
+    connect(m_visualEditor, &QTextEdit::cursorPositionChanged,
+            this, &MainWindow::updateFormatToolbarState);
+
+    // v5.3 双 Shell：两套完全独立的界面，编辑器由各自外壳托管
+    m_modeHost = new paper::ModeHost(this);
+    m_latexShell = new paper::LatexModeShell(m_sourceEditor, nullptr);
+    m_wordShell = new paper::WordModeShell(m_visualEditor, m_ribbonBar, nullptr);
+    m_paperPage = m_wordShell->paperPage();
+    m_visualEditor->setParagraphLayout(m_config.visualFirstLineIndentChars,
+                                       m_config.visualLineHeight,
+                                       m_config.visualParagraphBottomPx);
+    m_visualEditor->setSpellCheckEnabled(m_config.enableSpellCheck);
+    if (m_paperPage) {
+        m_paperPage->setContentMargin(qRound(m_config.pageMarginCm * 38));
+        m_paperPage->setRulerVisible(m_actRuler && m_actRuler->isChecked());
+    }
+
+    m_primarySourceEditor = m_sourceEditor;
+    m_primaryVisualEditor = m_visualEditor;
+    m_primaryLatexShell = m_latexShell;
+    m_primaryWordShell = m_wordShell;
+
+    m_modeHost->registerShell(0, m_latexShell);
+    m_modeHost->registerShell(1, m_wordShell);
+    connect(m_modeHost, &paper::ModeHost::modeChanged, this,
+            [this](int mode, int) {
+                m_lastMode = mode;
+                applyPdfPanePlacement();
+            });
+
+    // Shell 专属交互：大纲跳转、日志定位、查找
+    connect(m_latexShell->outline(), &paper::ChapterOutline::nodeActivated,
+            this, &MainWindow::onOutlineActivated);
+    connect(m_wordShell->outline(), &paper::ChapterOutline::nodeActivated,
+            this, &MainWindow::onOutlineActivated);
+    connect(m_latexShell->outline(), &paper::ChapterOutline::lineActivated,
+            this, &MainWindow::onCompileErrorActivated);
+    connect(m_wordShell->outline(), &paper::ChapterOutline::lineActivated,
+            this, &MainWindow::onCompileErrorActivated);
+    connect(m_wordShell->findReplaceBar(), &paper::FindReplaceBar::findRequested,
+            this, &MainWindow::onVisualFindRequested);
+    connect(m_wordShell->findReplaceBar(), &paper::FindReplaceBar::replaceRequested,
+            this, &MainWindow::onVisualReplaceRequested);
+    connect(m_wordShell->findReplaceBar(), &paper::FindReplaceBar::replaceAllRequested,
+            this, &MainWindow::onVisualReplaceAllRequested);
+    connect(m_wordShell->findReplaceBar(), &paper::FindReplaceBar::closeRequested,
+            m_wordShell->findReplaceBar(), &QWidget::hide);
+    connect(m_latexShell->logPanel(), &paper::CompileLogPanel::errorActivated,
+            this, &MainWindow::onCompileErrorActivated);
+    connect(m_latexShell->findBar(), &QLineEdit::textChanged,
+            this, &MainWindow::onFindTextChanged);
+
+    m_layoutSaveTimer = new QTimer(this);
+    m_layoutSaveTimer->setSingleShot(true);
+    m_layoutSaveTimer->setInterval(300);
+
+    // 文献 + PDF 合并为右侧单一 dock + 标签页，PDF 独占区域获得更好的长宽比
+    m_bibPanel = new paper::BibliographyPanel(&m_library,
+                                              paper::AppConfig::defaultCachePath(), this);
+    m_pdfPreview = new paper::PdfPreview(this);
+
+    m_sideTabs = new QTabWidget(this);
+    m_sideTabs->setObjectName(QStringLiteral("sidePanelTabs"));
+    m_sideTabs->addTab(m_bibPanel, QStringLiteral("文献"));
+    m_sideTabs->addTab(m_pdfPreview, QStringLiteral("PDF 预览"));
+    m_sideTabs->setCurrentIndex(0);
+
+    m_sideDock = new QDockWidget(QStringLiteral("文献 / PDF 预览"), this);
+    m_sideDock->setObjectName(QStringLiteral("sideDock"));
+    m_sideDock->setWidget(m_sideTabs);
+    addDockWidget(Qt::RightDockWidgetArea, m_sideDock);
+    resizeDocks({m_sideDock}, {460}, Qt::Horizontal);
+
+    // v5.6：源码 ↔ PDF 语义级同步（SyncTeX 正向/反向定位）
+    m_sourcePdfSync = new paper::SourcePdfSyncController(
+        m_sourceEditor, m_pdfPreview, &m_synctex, this);
+
+    // 两个菜单/工具栏按钮保留勾选态、互斥单选：勾选者即当前标签
+    connect(m_actBibliography, &QAction::triggered, this, [this](bool on) {
+        if (on) {
+            m_sideDock->show();
+            m_sideDock->raise();
+            m_sideTabs->setCurrentIndex(0);
+        } else {
+            m_sideDock->hide();
+        }
+    });
+    connect(m_actPdf, &QAction::triggered, this, [this](bool on) {
+        if (on) {
+            m_sideDock->show();
+            m_sideDock->raise();
+            m_sideTabs->setCurrentIndex(1);
+        } else {
+            m_sideDock->hide();
+        }
+    });
+    connect(m_sideTabs, &QTabWidget::currentChanged, this,
+            [this](int) { syncSidePanelActions(); });
+    connect(m_sideDock, &QDockWidget::visibilityChanged, this,
+            [this](bool) { syncSidePanelActions(); });
+
+    connect(m_sourceEditor, &paper::SourceEditor::sourceChanged,
+            this, &MainWindow::onSourceTextChanged);
+    connect(m_visualEditor, &paper::VisualEditor::viewActivated,
+            this, &MainWindow::onViewActivated);
+}
+
+void MainWindow::syncSidePanelActions() {
+    const QSignalBlocker b1(m_actBibliography), b2(m_actPdf);
+    const bool visible = m_sideDock && m_sideDock->isVisible();
+    const int idx = m_sideTabs ? m_sideTabs->currentIndex() : 0;
+    m_actBibliography->setChecked(visible && idx == 0);
+    m_actPdf->setChecked(visible && idx == 1);
+}
+
+void MainWindow::setStatus(const QString& text) {
+    m_lastStatusText = text;
+    if (m_statusLabel) m_statusLabel->setText(text);
+    syncStatusPrefix(text);
+}
+
+void MainWindow::syncStatusPrefix(const QString& text) {
+    if (m_latexShell && m_lastMode == 0) m_latexShell->setStatusText(text);
+    if (m_wordShell && m_lastMode == 1) m_wordShell->setStatusText(text);
+}
+
+void MainWindow::refreshOutlines() {
+    if (!m_latexShell || !m_wordShell) return;
+    paper::DocumentModel* model = activeModel();
+    const paper::StructureTree tree =
+        paper::StructureConverter::fromAst(model->ast(), model->source());
+    m_latexShell->outline()->setFullStructure(tree, m_lastMissingMap, m_compileErrorLines);
+    m_wordShell->outline()->setFullStructure(tree, m_lastMissingMap, m_compileErrorLines);
+}
+
+void MainWindow::refreshAllPanels() {
+    // 引用显示随当前文献格式同步：数字制显示 [1]，著者-出版年制显示 (作者, 年份)。
+    QSettings citationSettings;
+    const QString styleId = citationSettings.value(
+        QStringLiteral("citation/styleId"), QStringLiteral("gbt7714")).toString();
+    m_visualEditor->setCitationLabels(PaperStudio::Bib::CitationService::citationLabels(
+        activeModel()->source(), m_library, styleId));
+    refreshOutlines();
+    updateFormatToolbarState();
+    if (m_wordShell) {
+        const paper::TextStats stats =
+            paper::TextStatistics::count(activeModel()->source());
+        m_wordShell->setWordCount(stats.words, stats.estimatedPages);
+    }
+}
+
+void MainWindow::onOutlineActivated(const QString& nodeId, int sourceOffset) {
+    Q_UNUSED(nodeId);
+    const int pos = qBound(0, sourceOffset, activeModel()->source().size());
+    if (m_lastMode == 0) {
+        QTextCursor c = m_sourceEditor->textCursor();
+        c.setPosition(pos);
+        m_sourceEditor->setTextCursor(c);
+        m_sourceEditor->setFocus();
+        activeController()->onSourceEdited(pos);
+    } else {
+        if (m_sourceEditor->toPlainText() != activeModel()->source()) syncFromSource();
+        const int projPos = activeController()->switchToVisual(pos);
+        m_visualEditor->renderProjection(projPos);
+        m_visualEditor->setFocus();
+        m_visualEditor->highlightNode(nodeId);
+    }
+}
+
+void MainWindow::onCompileErrorActivated(int userLine) {
+    setViewMode(0);
+    QTextDocument* doc = m_sourceEditor->document();
+    const int pos = doc->findBlockByNumber(qMax(0, userLine - 1)).position();
+    QTextCursor c = m_sourceEditor->textCursor();
+    c.setPosition(pos);
+    m_sourceEditor->setTextCursor(c);
+    m_sourceEditor->setFocus();
+}
+
+void MainWindow::onFindTextChanged(const QString& text) {
+    if (!m_sourceEditor) return;
+    if (text.isEmpty()) return;
+    QTextDocument::FindFlags flags;
+    QTextCursor c = m_sourceEditor->document()->find(text, m_sourceEditor->textCursor(), flags);
+    if (!c.isNull()) m_sourceEditor->setTextCursor(c);
+}
+
+void MainWindow::onShowInSource() {
+    setViewMode(0);
+    const int viewPos = m_visualEditor->viewCursorToSource();
+    const int srcPos = activeController()->switchToSource(viewPos);
+    QTextCursor c = m_sourceEditor->textCursor();
+    c.setPosition(qMin(srcPos, activeModel()->source().size()));
+    m_sourceEditor->setTextCursor(c);
+}
+
+QString MainWindow::resolvePandocPath() const {
+    if (!m_config.pandocPath.isEmpty() && QFile::exists(m_config.pandocPath)) {
+        return m_config.pandocPath;
+    }
+    const QString bundled = QCoreApplication::applicationDirPath()
+        + QStringLiteral("/tools/pandoc/windows/pandoc.exe");
+    if (QFile::exists(bundled)) return bundled;
+    return QStringLiteral("pandoc"); // 交给 PATH
+}
+
+void MainWindow::onExportDocx() {
+    const QString out = QFileDialog::getSaveFileName(
+        this, QStringLiteral("导出为 Word 文档"), QString(),
+        QStringLiteral("Word 文档 (*.docx)"));
+    if (out.isEmpty()) return;
+    const int answer = QMessageBox::information(
+        this, QStringLiteral("导出说明"),
+        QStringLiteral("导出由 Pandoc 独立进程完成，Word 视图请以 Microsoft Word 复核为准；\n"
+                       "LaTeX 源码不会被修改。是否继续？"),
+        QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok);
+    if (answer != QMessageBox::Ok) return;
+
+    QString texPath = m_currentFile;
+    if (texPath.isEmpty() || !QFile::exists(texPath)) {
+        const QString workDir = buildWorkDir();
+        QDir().mkpath(workDir);
+        texPath = workDir + QStringLiteral("/export.tex");
+        QFile f(texPath);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            QMessageBox::warning(this, QStringLiteral("导出失败"), f.errorString());
+            return;
+        }
+        f.write(activeModel()->source().toUtf8());
+        f.close();
+    }
+
+    paper::convert::DocxConvertOptions options;
+    options.pandocPath = resolvePandocPath();
+    options.workDir = QFileInfo(texPath).absolutePath();
+    paper::convert::DocxImportPipeline pipeline(options);
+    const paper::convert::DocxImportPipeline::ExportResult result =
+        pipeline.exportFile(texPath, out);
+    if (!result.ok) {
+        QMessageBox::warning(this, QStringLiteral("导出失败"), result.error);
+        return;
+    }
+
+    QMessageBox report(this);
+    report.setWindowTitle(QStringLiteral("导出完成"));
+    report.setText(QStringLiteral("已导出：") + QFileInfo(out).fileName()
+                   + QStringLiteral("\n建议在 Microsoft Word 中做最终版式复核。"));
+    report.setDetailedText(result.report.toPlainText());
+    report.exec();
+    setStatus(QStringLiteral("已导出：") + QFileInfo(out).fileName());
+}
+
+void MainWindow::onImportDocx() {
+    const QString in = QFileDialog::getOpenFileName(
+        this, QStringLiteral("从 Word 文档导入"), QString(),
+        QStringLiteral("Word 文档 (*.docx)"));
+    if (in.isEmpty()) return;
+    const int answer = QMessageBox::information(
+        this, QStringLiteral("导入说明"),
+        QStringLiteral("Word 文档将转换为新的 LaTeX 任务文档并单独打开；\n"
+                       "当前文档不会被覆盖，复杂格式会生成损耗报告。是否继续？"),
+        QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok);
+    if (answer != QMessageBox::Ok) return;
+
+    paper::convert::DocxConvertOptions options;
+    options.pandocPath = resolvePandocPath();
+    options.workDir = QDir(buildWorkDir()).absoluteFilePath(
+        QStringLiteral("import-%1").arg(QDateTime::currentMSecsSinceEpoch()));
+    options.mediaDir = QDir(options.workDir).absoluteFilePath(QStringLiteral("media"));
+    paper::convert::DocxImportPipeline pipeline(options);
+    const paper::convert::DocxImportPipeline::ImportResult result =
+        pipeline.importFile(in);
+    if (!result.ok) {
+        QMessageBox::warning(this, QStringLiteral("导入失败"), result.error);
+        return;
+    }
+
+    // 作为新文档登记到任务工作区；不覆盖当前文档的真相。
+    ensureTaskWorkbench();
+    onTaskOpenDocuments({ result.texPath });
+
+    QMessageBox report(this);
+    report.setWindowTitle(QStringLiteral("导入完成"));
+    report.setText(QStringLiteral("已作为新任务文档打开：")
+                   + QFileInfo(result.texPath).fileName());
+    report.setDetailedText(result.report.toPlainText());
+    report.exec();
+    setStatus(QStringLiteral("已从 Word 导入：") + QFileInfo(in).fileName());
+}
+
+void MainWindow::onTemplateStyle() {
+    paper::convert::TemplateLibrary templates;
+    paper::convert::StyleManager styles;
+    paper::TemplateStyleDialog dialog(&templates, &styles,
+                                      activeModel()->source(), this);
+    if (dialog.exec() != QDialog::Accepted || !dialog.changed()) return;
+    const QString updated = dialog.resultSource();
+    if (updated == activeModel()->source()) return;
+    activeModel()->replaceAll(updated, QStringLiteral("template-style"));
+    mirrorActiveToGlobal();
+    if (m_sourceEditor) m_sourceEditor->setSourceSilently(updated);
+    if (m_visualEditor) m_visualEditor->renderProjection();
+    markDirty();
+    onHealthCheck();
+    refreshAllPanels();
+    setStatus(QStringLiteral("已套用模板/样式（可撤销）"));
+}
+
+void MainWindow::onCollaborationPanel() {
+    paper::sync::CollaborationConfig config;
+    config.serverUrl = m_config.collaborationUrl;
+    config.token = m_config.collaborationToken;
+    config.userId = m_config.collaborationUserId;
+    config.displayName = m_config.collaborationDisplayName;
+    config.color = m_config.collaborationColor;
+    config.ignoreSslErrors = m_config.collaborationIgnoreSslErrors;
+
+    QString docId = collaborationDocId();
+    if (docId.isEmpty()) docId = QStringLiteral("default");
+
+    paper::CollaborationPanelDialog dialog(config, docId, this);
+    connect(&dialog, &paper::CollaborationPanelDialog::openSettingsRequested,
+            this, &MainWindow::onSettings);
+    dialog.exec();
+}
+
+void MainWindow::onExportSubmission() {
+    if (m_currentFile.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("导出投稿包"),
+                                 QStringLiteral("请先打开一个 .tex 项目文件。"));
+        return;
+    }
+    const QFileInfo mainFile(m_currentFile);
+    const QString projectRoot = mainFile.absolutePath();
+    const QString suggested = QDir(projectRoot)
+                                  .filePath(mainFile.completeBaseName() +
+                                            QStringLiteral("-submission.zip"));
+    QString outZip = QFileDialog::getSaveFileName(
+        this, QStringLiteral("导出投稿包"), suggested,
+        QStringLiteral("ZIP 包 (*.zip)"));
+    if (outZip.isEmpty()) return;
+    if (!outZip.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) outZip += QStringLiteral(".zip");
+
+    QMessageBox optionsBox(this);
+    optionsBox.setWindowTitle(QStringLiteral("投稿包选项"));
+    optionsBox.setText(QStringLiteral("将当前项目打包为投稿 ZIP，并附预检报告、编译日志与投稿信模板。"));
+    QCheckBox anonymize(QStringLiteral("双盲匿名（替换主文件作者/单位/邮箱/ORCID）"), &optionsBox);
+    anonymize.setObjectName(QStringLiteral("submissionAnonymize"));
+    optionsBox.setCheckBox(&anonymize);
+    optionsBox.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
+    if (optionsBox.exec() != QMessageBox::Ok) return;
+
+    paper::SubmissionOptions options;
+    options.anonymize = anonymize.isChecked();
+
+    QStringList knownKeys;
+    for (const auto& entry : m_library.all()) knownKeys.append(entry.key);
+
+    setStatus(QStringLiteral("正在生成投稿包…"));
+    const paper::SubmissionResult result = paper::SubmissionPackager::build(
+        m_currentFile, projectRoot, outZip, activeModel()->source(), options,
+        knownKeys, m_lastCompilePdf, m_lastCompileLog);
+    if (!result.ok) {
+        QMessageBox::critical(this, QStringLiteral("投稿包导出失败"), result.error);
+        setStatus(QStringLiteral("投稿包导出失败：%1").arg(result.error));
+        return;
+    }
+
+    QStringList lines;
+    const int maxLines = 8;
+    for (int i = 0; i < result.issues.size() && i < maxLines; ++i) {
+        const paper::SubmissionIssue& issue = result.issues.at(i);
+        lines << QStringLiteral("[%1] %2").arg(issue.severity, issue.message);
+    }
+    if (result.issues.size() > maxLines) {
+        lines << QStringLiteral("…另有 %1 条见包内 submission-report.json")
+                     .arg(result.issues.size() - maxLines);
+    }
+    const QString detail = lines.isEmpty()
+                               ? QStringLiteral("未发现资源或引用问题。")
+                               : lines.join(QLatin1Char('\n'));
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("投稿包已生成"));
+    box.setIcon(result.hasBlockingIssues() ? QMessageBox::Warning : QMessageBox::Information);
+    box.setText(QStringLiteral("已生成 %1 个文件的投稿包。").arg(result.fileCount));
+    box.setInformativeText(detail);
+    box.setDetailedText(QStringLiteral("路径：%1\n大小：%2 字节\n问题：%3 条")
+                            .arg(result.packagePath)
+                            .arg(result.bytes)
+                            .arg(result.issues.size()));
+    box.exec();
+    setStatus(QStringLiteral("投稿包已生成：%1 · %2 个文件")
+                  .arg(QFileInfo(result.packagePath).fileName())
+                  .arg(result.fileCount));
+}
+
+void MainWindow::onFidelityCheck() {
+    const QString docx = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择要复核的 .docx"), QString(),
+        QStringLiteral("Word 文档 (*.docx)"));
+    if (docx.isEmpty()) return;
+
+    const paper::RenderTools tools = paper::detectRenderTools();
+    const paper::RenderTier tier = paper::tierFromEnvironment(tools);
+    const QString outDir = QStandardPaths::writableLocation(
+        QStandardPaths::AppLocalDataLocation) + QStringLiteral("/fidelity");
+    QDir().mkpath(outDir);
+    m_pendingFidelityPdf = outDir + QStringLiteral("/fidelity-")
+        + QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".pdf");
+
+    if (tier == paper::RenderTier::Exact) {
+        if (!m_wordRender) {
+            m_wordRender = new paper::WordRenderService(this);
+            connect(m_wordRender, &paper::WordRenderService::renderFinished,
+                    this, &MainWindow::onFidelityFinished);
+        }
+        m_wordRender->setExecutablePath(tools.powerShellPath);
+        setStatus(QStringLiteral("Exact 档：正在用 Microsoft Word COM 导出复核 PDF…"));
+        m_wordRender->renderAsync(docx, m_pendingFidelityPdf);
+        return;
+    }
+    if (tier == paper::RenderTier::Approx) {
+        if (!m_libreOfficeRender) {
+            m_libreOfficeRender = new paper::LibreOfficeRenderService(this);
+            connect(m_libreOfficeRender, &paper::LibreOfficeRenderService::renderFinished,
+                    this, &MainWindow::onFidelityFinished);
+        }
+        m_libreOfficeRender->setExecutablePath(tools.libreOfficePath);
+        setStatus(QStringLiteral("Approx 档：正在用 LibreOffice 导出复核 PDF…"));
+        m_libreOfficeRender->renderAsync(docx, m_pendingFidelityPdf);
+        return;
+    }
+
+    setStatus(QStringLiteral("Compat 档：本机未检测到 Word/LibreOffice，无法进行像素级复核"));
+    QMessageBox::information(
+        this, QStringLiteral("保真分档"),
+        QStringLiteral("当前环境为 Compat 档：\n")
+        + paper::tierDescription(tier)
+        + QStringLiteral("。\n\n像素级 Exact 复核需要 Windows + Microsoft Word COM；")
+        + QStringLiteral("Approx 档需要 LibreOffice。编辑器仍可正常编辑与导出。"));
+}
+
+void MainWindow::onFidelityFinished(bool ok, const QString& error) {
+    if (!ok || !QFile::exists(m_pendingFidelityPdf)) {
+        setStatus(QStringLiteral("保真复核失败：") + error);
+        QMessageBox::warning(this, QStringLiteral("保真复核失败"), error);
+        return;
+    }
+    if (!m_pdfPreview->loadPdf(m_pendingFidelityPdf)) {
+        setStatus(QStringLiteral("复核 PDF 生成但无法载入预览"));
+        return;
+    }
+    if (m_sideDock) {
+        m_sideDock->show();
+        m_sideDock->raise();
+    }
+    if (m_sideTabs) m_sideTabs->setCurrentWidget(m_pdfPreview);
+    syncSidePanelActions();
+    setStatus(QStringLiteral("保真复核完成：") + QFileInfo(m_pendingFidelityPdf).fileName());
+}
+
+paper::DocumentSnapshot MainWindow::currentSnapshot() const {
+    paper::DocumentSnapshot snap;
+    snap.filePath = m_currentFile;
+    snap.source = activeModel()->source();
+    snap.timestampMs = QDateTime::currentMSecsSinceEpoch();
+    const bool sourceMode = activeController()->mode() == paper::EditMode::Source;
+    snap.cursorPos = sourceMode ? m_sourceEditor->textCursor().position()
+                                : m_visualEditor->viewCursorToSource();
+    snap.mode = sourceMode ? QStringLiteral("source") : QStringLiteral("visual");
+    snap.dirty = m_dirty;
+    return snap;
+}
+
+void MainWindow::saveSessionState() {
+    paper::SessionState state = m_sessions.loadState();
+    state.lastFile = m_currentFile;
+    const bool sourceMode = activeController()->mode() == paper::EditMode::Source;
+    state.cursorPos = sourceMode ? m_sourceEditor->textCursor().position()
+                                 : m_visualEditor->viewCursorToSource();
+    state.mode = sourceMode ? QStringLiteral("source") : QStringLiteral("visual");
+    m_sessions.saveState(state);
+}
+
+void MainWindow::markDirty() {
+    m_dirty = true;
+    updateTitle();
+    publishLocalCrdtChange();
+}
+
+void MainWindow::syncDirtyFromSource() {
+    // 撤销/重做后若源码已经与磁盘一致，必须清掉标题上的 *；
+    // 否则用户会看到“已回到保存点但仍显示未保存”的假脏状态。
+    if (m_currentFile.isEmpty()) {
+        m_dirty = true;
+        updateTitle();
+        return;
+    }
+    QFile file(m_currentFile);
+    if (!file.open(QIODevice::ReadOnly)) {
+        m_dirty = true;
+        updateTitle();
+        return;
+    }
+    const QString onDisk = QString::fromUtf8(file.readAll());
+    file.close();
+    m_dirty = (onDisk != activeModel()->source());
+    updateTitle();
+}
+
+void MainWindow::updateTitle() {
+    const QString name = m_currentFile.isEmpty()
+                             ? QStringLiteral("未命名")
+                             : QFileInfo(m_currentFile).fileName();
+    setWindowTitle(QStringLiteral("Thesium · %1%2")
+                       .arg(name, m_dirty ? QStringLiteral(" *") : QString()));
+}
+
+void MainWindow::updateRecentMenu() {
+    if (!m_recentMenu) return;
+    m_recentMenu->clear();
+    const QStringList recents = m_sessions.loadState().recents;
+    for (const QString& path : recents) {
+        QAction* action = m_recentMenu->addAction(QFileInfo(path).fileName());
+        action->setToolTip(path);
+        connect(action, &QAction::triggered, this,
+                [this, path]() { openFileQuiet(path); });
+    }
+    if (recents.isEmpty()) {
+        QAction* empty = m_recentMenu->addAction(QStringLiteral("（无）"));
+        empty->setEnabled(false);
+    }
+}
+
+void MainWindow::onAutoSave() {
+    if (!m_dirty || activeModel()->source().isEmpty()) return;
+    paper::DocumentSnapshot snap = currentSnapshot();
+    if (!m_sessions.saveSnapshot(snap)) {
+        setStatus(QStringLiteral("自动保存失败"));
+        return;
+    }
+    saveSessionState();
+    setStatus(QStringLiteral("已自动保存 %1").arg(QTime::currentTime().toString(
+        QStringLiteral("HH:mm:ss"))));
+}
+
+void MainWindow::onSaveVersion() {
+    if (activeModel()->source().isEmpty()) {
+        setStatus(QStringLiteral("空文档无需保存版本"));
+        return;
+    }
+    bool ok = false;
+    const QString label = QInputDialog::getText(
+        this, QStringLiteral("保存版本"), QStringLiteral("版本说明（可留空）："),
+        QLineEdit::Normal, QString(), &ok);
+    if (!ok) return;
+    const paper::VersionRecord rec = m_versions.create(
+        m_currentFile, activeModel()->source(), label.trimmed());
+    if (rec.id.isEmpty()) {
+        setStatus(QStringLiteral("版本保存失败"));
+        return;
+    }
+    setStatus(QStringLiteral("已保存版本：%1")
+                  .arg(label.trimmed().isEmpty() ? rec.id : label.trimmed()));
+}
+
+void MainWindow::onVersionHistory() {
+    paper::VersionHistoryDialog dialog(&m_versions, m_currentFile, activeModel()->source(), this);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    if (dialog.hasMergeResult()) {
+        const QString merged = dialog.mergedResult();
+        activeModel()->replaceAll(merged, QStringLiteral("merge-version"));
+        m_sourceEditor->setSourceSilently(merged);
+        m_visualEditor->renderProjection();
+        markDirty();
+        onHealthCheck();
+        setStatus(dialog.mergeConflictCount() == 0
+                      ? QStringLiteral("已合并版本（无冲突）")
+                      : QStringLiteral("已合并版本，含 %1 处冲突标记")
+                            .arg(dialog.mergeConflictCount()));
+        return;
+    }
+
+    const paper::VersionRecord rec = dialog.restoredVersion();
+    if (rec.id.isEmpty()) return;
+    activeModel()->replaceAll(rec.source, QStringLiteral("restore-version"));
+    m_sourceEditor->setSourceSilently(rec.source);
+    m_visualEditor->renderProjection();
+    markDirty();
+    onHealthCheck();
+    setStatus(QStringLiteral("已恢复版本：%1")
+                  .arg(rec.label.isEmpty() ? rec.id : rec.label));
+}
+
+void MainWindow::restoreSession() {
+    updateRecentMenu();
+    const paper::SessionState state = m_sessions.loadState();
+    if (state.lastFile.isEmpty() || !QFileInfo::exists(state.lastFile)) return;
+    if (!openFileQuiet(state.lastFile)) return;
+
+    const paper::DocumentSnapshot snap = m_sessions.loadSnapshot(state.lastFile);
+    if (!m_sessions.snapshotIsNewerThanFile(snap) || snap.source == activeModel()->source()) return;
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("恢复未保存内容"),
+        QStringLiteral("检测到 %1 的自动保存快照（%2）。\n是否恢复未保存的修改？")
+            .arg(QFileInfo(state.lastFile).fileName())
+            .arg(QDateTime::fromMSecsSinceEpoch(snap.timestampMs).toString(
+                QStringLiteral("MM-dd HH:mm:ss"))),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (answer != QMessageBox::Yes) return;
+
+    activeModel()->replaceAll(snap.source, QStringLiteral("recover-autosave"));
+    m_sourceEditor->setSourceSilently(snap.source);
+    m_visualEditor->renderProjection();
+    if (snap.mode == QStringLiteral("visual")) {
+        activeController()->switchToVisual(qBound(0, snap.cursorPos, snap.source.size()));
+        m_visualEditor->renderProjection();
+        m_actVisual->setChecked(true);
+        m_actSource->setChecked(false);
+    } else {
+        QTextCursor c = m_sourceEditor->textCursor();
+        c.setPosition(qBound(0, snap.cursorPos, snap.source.size()));
+        m_sourceEditor->setTextCursor(c);
+    }
+    markDirty();
+    setStatus(QStringLiteral("已恢复自动保存的快照"));
+}
+
+void MainWindow::closeEvent(QCloseEvent* e) {
+    if (m_dirty && !activeModel()->source().isEmpty()) {
+        m_sessions.saveSnapshot(currentSnapshot());
+    }
+    saveSessionState();
+    const bool paperVisible = m_wordShell && m_wordShell->paperPage()
+        && m_wordShell->paperPage()->isVisible();
+    if (m_lastMode == 0 && m_sourceEditor->isVisible() && paperVisible
+        && !m_config.comparePaneCollapsed) {
+        if (m_splitter) m_userEditorSizes = m_splitter->sizes();
+    }
+    captureLayoutToConfig();
+    m_config.save();
+    QMainWindow::closeEvent(e);
+}
+
+void MainWindow::syncFromSource() {
+    if (m_syncing) return;
+    m_syncing = true;
+    paper::DocumentModel* model = activeModel();
+    const int pos = m_sourceEditor->textCursor().position();
+    const QString current = m_sourceEditor->toPlainText();
+    if (current != model->source()) {
+        model->replaceAll(current, QStringLiteral("editor-edit"));
+    }
+    activeController()->onSourceEdited(pos);
+    m_visualEditor->renderProjection();
+    m_syncing = false;
+    mirrorActiveToGlobal();
+    refreshAllPanels();
+}
+
+void MainWindow::onSourceTextChanged(int cursorPos) {
+    if (m_syncing) return;
+    syncFromSource();
+    if (m_activeDocHost && m_activeDocHost->session()) {
+        m_activeDocHost->session()->setDirty(true);
+        if (m_workspace) {
+            m_workspace->updateDirty(m_activeDocHost->session()->id(), true);
+        }
+    }
+    markDirty();
+    Q_UNUSED(cursorPos);
+}
+
+void MainWindow::onViewActivated() {
+    const int srcPos = m_visualEditor->viewCursorToSource();
+    m_sourceEditor->setSourceSilently(activeModel()->source());
+    QTextCursor c = m_sourceEditor->textCursor();
+    c.setPosition(qMin(srcPos, activeModel()->source().size()));
+    m_sourceEditor->setTextCursor(c);
+}
+
+void MainWindow::switchToSourceMode() {
+    setViewMode(0);
+}
+
+void MainWindow::switchToVisualMode() {
+    setViewMode(1);
+}
+
+void MainWindow::setViewMode(int mode) {
+    mode = qBound(0, mode, 1);
+    const bool hostModeUnchanged = m_activeDocHost && m_activeDocHost->mode() == mode;
+    const bool legacyModeUnchanged =
+        !m_activeDocHost && m_modeHost && m_modeHost->currentMode() == mode
+        && m_modeHost->shell(mode)
+        && centralWidget() == m_modeHost->shell(mode)->rootWidget();
+    if (mode == m_lastMode && (hostModeUnchanged || legacyModeUnchanged)) return;
+    const QSignalBlocker b1(m_actSource), b2(m_actVisual), b3(m_actToggleCompare);
+
+    // 切出旧壳前保存各自布局；任务文档使用自己的 Shell 栈。
+    if (m_activeDocHost) {
+        m_activeDocHost->setMode(mode);
+    } else if (m_modeHost) {
+        if (paper::IUiShell* old = m_modeHost->shell(m_lastMode)) old->onDeactivated();
+        m_modeHost->switchTo(mode);
+    }
+    m_lastMode = mode;
+    m_actSource->setChecked(mode == 0);
+    m_actVisual->setChecked(mode == 1);
+    if (m_ribbonBar) {
+        m_ribbonBar->setSourceMode(false);
+        if (auto* a = m_ribbonBar->action(QStringLiteral("viewSource"))) {
+            const QSignalBlocker b(a);
+            a->setChecked(mode == 0);
+        }
+        if (auto* a = m_ribbonBar->action(QStringLiteral("viewVisual"))) {
+            const QSignalBlocker b(a);
+            a->setChecked(mode == 1);
+        }
+        if (auto* a = m_ribbonBar->action(QStringLiteral("viewToggleCompare"))) {
+            const QSignalBlocker b(a);
+            a->setVisible(false); // v5.3 对照窗格已拆除
+        }
+    }
+
+    // 光标上下文映射：源码光标 ↔ 可视化投影光标。
+    if (mode == 0) {
+        const int viewPos = m_visualEditor->viewCursorToSource();
+        const int srcPos = activeController()->switchToSource(viewPos);
+        QTextCursor c = m_sourceEditor->textCursor();
+        c.setPosition(qMin(srcPos, activeModel()->source().size()));
+        m_sourceEditor->setTextCursor(c);
+        if (m_latexShell) m_latexShell->editor()->setFocus();
+        refreshOutlines();
+    } else {
+        if (m_sourceEditor->toPlainText() != activeModel()->source()) syncFromSource();
+        const int srcPos = m_sourceEditor->textCursor().position();
+        const int projPos = activeController()->switchToVisual(srcPos);
+        m_visualEditor->renderProjection(projPos);
+        if (m_wordShell) m_wordShell->editor()->setFocus();
+        refreshOutlines();
+    }
+    captureLayoutToConfig();
+    syncStatusPrefix(m_lastStatusText);
+}
+
+void MainWindow::onToggleComparePane() {
+    // v5.5：旧「对照窗格」入口 repurpose 为当前节点源码对照。
+    onShowInSource();
+}
+
+void MainWindow::applyPdfPanePlacement() {
+    if (!m_pdfPreview || !m_latexShell || !m_sideTabs) return;
+    const bool tri = (m_lastMode == 0 && m_actTriPane && m_actTriPane->isChecked());
+    if (tri) {
+        m_latexShell->setPdfPane(m_pdfPreview);
+    } else {
+        if (m_sideTabs->indexOf(m_pdfPreview) < 0) {
+            m_sideTabs->insertTab(qMin(1, m_sideTabs->count()), m_pdfPreview,
+                                  QStringLiteral("PDF 预览"));
+        }
+    }
+    syncSidePanelActions();
+}
+
+void MainWindow::onToggleTriPane(bool on) {
+    m_config.latexTriPaneEnabled = on;
+    applyPdfPanePlacement();
+    captureLayoutToConfig();
+    setStatus(on ? QStringLiteral("已启用源码 + PDF 分屏")
+                 : QStringLiteral("已关闭源码 + PDF 分屏，PDF 回到侧边面板"));
+}
+
+void MainWindow::ensureTaskWorkbench() {
+    if (m_taskDock) return;
+    const QString dataDir = QStandardPaths::writableLocation(
+        QStandardPaths::AppLocalDataLocation);
+    QDir().mkpath(dataDir);
+
+    m_taskStore = new paper::task::TaskStore(
+        QDir(dataDir).absoluteFilePath(QStringLiteral("tasks.db")));
+    if (!m_taskStore->open()) {
+        setStatus(QStringLiteral("任务库打开失败：") + m_taskStore->errorString());
+    }
+    m_sessionRegistry = new paper::task::SessionRegistry();
+
+    m_workspace = new paper::WorkspaceWidget(m_sessionRegistry, m_taskStore);
+    m_taskBoard = new paper::TaskBoardWidget();
+    connect(m_taskBoard, &paper::TaskBoardWidget::taskStatusChanged,
+            this, &MainWindow::onTaskStatusChanged);
+    connect(m_taskBoard, &paper::TaskBoardWidget::taskOpenDocuments,
+            this, &MainWindow::onTaskOpenDocuments);
+    connect(m_workspace, &paper::WorkspaceWidget::documentActivated,
+            this, &MainWindow::onWorkspaceDocumentActivated);
+
+    auto* host = new QWidget();
+    auto* layout = new QVBoxLayout(host);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    auto* splitter = new QSplitter(Qt::Vertical, host);
+    splitter->addWidget(m_workspace);
+    splitter->addWidget(m_taskBoard);
+    splitter->setStretchFactor(0, 2);
+    splitter->setStretchFactor(1, 3);
+    layout->addWidget(splitter);
+
+    m_taskDock = new QDockWidget(QStringLiteral("任务工作台"), this);
+    m_taskDock->setObjectName(QStringLiteral("taskWorkbenchDock"));
+    m_taskDock->setWidget(host);
+    addDockWidget(Qt::BottomDockWidgetArea, m_taskDock);
+    m_taskDock->hide();
+    refreshTaskWorkbench();
+}
+
+void MainWindow::refreshTaskWorkbench() {
+    if (!m_taskBoard || !m_taskStore) return;
+    m_taskBoard->setTasks(m_taskStore->tasks());
+    m_taskBoard->setDocuments(m_taskStore->documents());
+}
+
+void MainWindow::onToggleTaskWorkbench(bool on) {
+    if (on) ensureTaskWorkbench();
+    if (m_taskDock) m_taskDock->setVisible(on);
+    if (!on && m_activeDocHost) showDocumentHost(nullptr);
+}
+
+void MainWindow::onTaskStatusChanged(int taskId, const QString& status) {
+    if (!m_taskStore || !m_taskStore->setStatus(taskId, status)) {
+        setStatus(QStringLiteral("任务状态更新失败：") + m_taskStore->errorString());
+        return;
+    }
+    m_taskStore->recordActivity(taskId, QStringLiteral("status"), status);
+    setStatus(QStringLiteral("任务状态已更新为 ") + status);
+}
+
+void MainWindow::onTaskOpenDocuments(const QStringList& paths) {
+    if (!m_sessionRegistry || !m_workspace) return;
+    paper::task::DocumentSession* last = nullptr;
+    for (const QString& path : paths) {
+        if (path.isEmpty()) continue;
+        QString error;
+        paper::task::DocumentSession* session = m_sessionRegistry->open(path, &error);
+        if (!session) {
+            setStatus(QStringLiteral("打开任务文档失败：") + error);
+            continue;
+        }
+        m_workspace->addSession(session);
+        last = session;
+        if (m_taskStore && m_taskStore->findDocumentByPath(path).id == 0) {
+            paper::task::DocumentRecord record;
+            record.path = path;
+            record.kind = session->kind();
+            record.title = session->displayName();
+            m_taskStore->createDocument(record);
+        }
+    }
+    if (last) activateDocumentSession(last->id());
+    refreshTaskWorkbench();
+}
+
+void MainWindow::onWorkspaceDocumentActivated(const QString& docId) {
+    bool ok = false;
+    const int id = docId.toInt(&ok);
+    if (ok) activateDocumentSession(id);
+}
+
+paper::DocumentModel* MainWindow::activeModel() const {
+    return (m_activeDocHost && m_activeDocHost->model())
+        ? m_activeDocHost->model()
+        : const_cast<paper::DocumentModel*>(&m_model);
+}
+
+paper::BiProjectionController* MainWindow::activeController() const {
+    return (m_activeDocHost && m_activeDocHost->controller())
+        ? m_activeDocHost->controller()
+        : const_cast<paper::BiProjectionController*>(&m_controller);
+}
+
+void MainWindow::mirrorActiveToGlobal() {
+    if (!m_activeDocHost || !m_activeDocHost->model()) return;
+    const QString source = m_activeDocHost->model()->source();
+    if (m_model.source() != source) {
+        m_model.replaceAll(source, QStringLiteral("task-mirror"));
+    }
+}
+
+void MainWindow::showDocumentHost(paper::DocumentEditorHost* host) {
+    if (host == m_activeDocHost && host != nullptr) return;
+
+    QWidget* oldCentral = takeCentralWidget();
+    if (oldCentral) {
+        oldCentral->setParent(this);
+        oldCentral->hide();
+    }
+
+    if (host) {
+        m_activeDocHost = host;
+        m_sourceEditor = host->sourceEditor();
+        m_visualEditor = host->visualEditor();
+        m_latexShell = host->latexShell();
+        m_wordShell = host->wordShell();
+        host->attachRibbon(m_ribbonBar);
+        host->applyConfig(m_config);
+        host->rootWidget()->setParent(this);
+        setCentralWidget(host->rootWidget());
+        host->rootWidget()->show();
+        host->setMode(m_lastMode);
+    } else {
+        m_activeDocHost = nullptr;
+        m_sourceEditor = m_primarySourceEditor;
+        m_visualEditor = m_primaryVisualEditor;
+        m_latexShell = m_primaryLatexShell;
+        m_wordShell = m_primaryWordShell;
+        if (m_wordShell) m_wordShell->attachRibbon(m_ribbonBar);
+        if (m_modeHost) m_modeHost->switchTo(m_lastMode);
+    }
+    applyPdfPanePlacement();
+    refreshAllPanels();
+}
+
+void MainWindow::connectDocumentHost(paper::DocumentEditorHost* host, int docId) {
+    if (!host) return;
+    connect(host, &paper::DocumentEditorHost::sourceChanged,
+            this, &MainWindow::onSourceTextChanged);
+    connect(host, &paper::DocumentEditorHost::viewActivated,
+            this, &MainWindow::onViewActivated);
+    connect(host, &paper::DocumentEditorHost::visualSourceEdited,
+            this, [this, host, docId](int sourcePos) {
+                if (m_activeDocHost != host) return;
+                mirrorActiveToGlobal();
+                m_sourceEditor->setSourceSilently(host->model()->source());
+                if (sourcePos >= 0) {
+                    QTextCursor c = m_sourceEditor->textCursor();
+                    c.setPosition(qMin(sourcePos, host->model()->source().size()));
+                    m_sourceEditor->setTextCursor(c);
+                }
+                if (host->session()) host->session()->setDirty(true);
+                if (m_workspace) m_workspace->updateDirty(docId, true);
+                markDirty();
+                onHealthCheck();
+                refreshAllPanels();
+            });
+    connect(host, &paper::DocumentEditorHost::nodeSelected,
+            this, &MainWindow::onVisualNodeSelected);
+    connect(host, &paper::DocumentEditorHost::messageRequested,
+            this, &MainWindow::onVisualMessage);
+    connect(host, &paper::DocumentEditorHost::showInSourceRequested,
+            this, &MainWindow::onShowNodeInSource);
+    connect(host, &paper::DocumentEditorHost::citationHover,
+            this, &MainWindow::onCitationHover);
+    connect(host, &paper::DocumentEditorHost::citationHoverEnd,
+            this, &MainWindow::onCitationHoverEnd);
+    connect(host, &paper::DocumentEditorHost::editRequested,
+            this, &MainWindow::onVisualEditRequested);
+    connect(host, &paper::DocumentEditorHost::insertRequested,
+            this, &MainWindow::onVisualInsertRequested);
+    connect(host, &paper::DocumentEditorHost::undoRequested,
+            this, &MainWindow::onUndo);
+    connect(host, &paper::DocumentEditorHost::redoRequested,
+            this, &MainWindow::onRedo);
+    connect(host, &paper::DocumentEditorHost::insertTableRequested,
+            this, &MainWindow::onInsertTable);
+    connect(host, &paper::DocumentEditorHost::insertImageRequested,
+            this, &MainWindow::onInsertImage);
+    connect(host, &paper::DocumentEditorHost::insertCitationRequested,
+            this, &MainWindow::onVisualInsertCitation);
+    connect(host, &paper::DocumentEditorHost::modeChanged,
+            this, [this](int mode) {
+                m_lastMode = qBound(0, mode, 1);
+                updateModeLabel();
+            });
+
+    if (host->latexShell() && host->latexShell()->outline()) {
+        connect(host->latexShell()->outline(), &paper::ChapterOutline::nodeActivated,
+                this, &MainWindow::onOutlineActivated);
+        connect(host->latexShell()->outline(), &paper::ChapterOutline::lineActivated,
+                this, &MainWindow::onCompileErrorActivated);
+    }
+    if (host->wordShell()) {
+        if (host->wordShell()->outline()) {
+            connect(host->wordShell()->outline(), &paper::ChapterOutline::nodeActivated,
+                    this, &MainWindow::onOutlineActivated);
+            connect(host->wordShell()->outline(), &paper::ChapterOutline::lineActivated,
+                    this, &MainWindow::onCompileErrorActivated);
+        }
+        if (host->wordShell()->findReplaceBar()) {
+            auto* bar = host->wordShell()->findReplaceBar();
+            connect(bar, &paper::FindReplaceBar::findRequested,
+                    this, &MainWindow::onVisualFindRequested);
+            connect(bar, &paper::FindReplaceBar::replaceRequested,
+                    this, &MainWindow::onVisualReplaceRequested);
+            connect(bar, &paper::FindReplaceBar::replaceAllRequested,
+                    this, &MainWindow::onVisualReplaceAllRequested);
+        }
+    }
+}
+
+void MainWindow::activateDocumentSession(int docId) {
+    if (!m_sessionRegistry) return;
+    paper::task::DocumentSession* session = m_sessionRegistry->session(docId);
+    if (!session) return;
+    m_sessionRegistry->setActive(docId);
+
+    paper::DocumentEditorHost* host = m_docHosts.value(docId, nullptr);
+    if (!host) {
+        host = new paper::DocumentEditorHost(session, this);
+        m_docHosts.insert(docId, host);
+        connectDocumentHost(host, docId);
+    }
+    showDocumentHost(host);
+
+    m_currentFile = session->path();
+    m_libraryManager.setProjectFile(session->path());
+    applyLibraryScope();
+    m_model.replaceAll(session->source(), QStringLiteral("task-switch"));
+    m_dirty = session->isDirty();
+    updateTitle();
+    if (m_workspace) m_workspace->updateDirty(docId, session->isDirty());
+    refreshAllPanels();
+    onHealthCheck();
+    setStatus(QStringLiteral("已切换任务文档：") + session->displayName());
+}
+
+void MainWindow::onCompareDocument() {
+    if (!m_config.enableRevisionCompare) {
+        setStatus(QStringLiteral("文档比较已在设置中关闭"));
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择与当前文档比较的 .tex"), QString(),
+        QStringLiteral("LaTeX 文档 (*.tex);;所有文件 (*.*)"));
+    if (path.isEmpty()) return;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        setStatus(QStringLiteral("无法读取比较文档"));
+        return;
+    }
+    const QString other = QString::fromUtf8(file.readAll());
+    paper::RevisionDialog dialog(activeModel()->source(), other, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    if (!dialog.hasChanges()) {
+        setStatus(QStringLiteral("两份文档没有差异"));
+        return;
+    }
+    const QString merged = dialog.mergedResult();
+    if (merged == activeModel()->source()) {
+        setStatus(QStringLiteral("未接受任何差异块"));
+        return;
+    }
+    activeModel()->replaceAll(merged, QStringLiteral("accept-revision"));
+    m_sourceEditor->setSourceSilently(merged);
+    m_visualEditor->renderProjection();
+    markDirty();
+    onHealthCheck();
+    refreshAllPanels();
+    setStatus(QStringLiteral("已应用文档比较结果（可撤销）"));
+}
+
+void MainWindow::onTrackChanges() {
+    paper::DocumentModel* model = activeModel();
+    if (!model) {
+        setStatus(QStringLiteral("请先打开一篇文档"));
+        return;
+    }
+    const QStringList actions = {
+        QStringLiteral("标记选中文本为插入"),
+        QStringLiteral("标记选中文本为删除"),
+        QStringLiteral("接受修订"),
+        QStringLiteral("拒绝修订")
+    };
+    bool ok = false;
+    const QString action = QInputDialog::getItem(this, QStringLiteral("修订标记（写回 .tex）"),
+        QStringLiteral("操作"), actions, 0, false, &ok);
+    if (!ok || action.isEmpty()) return;
+
+    const QString source = model->source();
+    const QVector<paper::RevisionMark> marks = paper::RevisionCodec::parse(source);
+
+    if (action == QStringLiteral("接受修订") || action == QStringLiteral("拒绝修订")) {
+        if (marks.isEmpty()) {
+            setStatus(QStringLiteral("当前文档没有修订标记"));
+            return;
+        }
+        QStringList ids;
+        for (const paper::RevisionMark& m : marks) {
+            ids.append(QStringLiteral("%1 — %2 (%3)").arg(m.id,
+                m.kind == paper::RevisionMark::Kind::Insert ? QStringLiteral("插入") : QStringLiteral("删除"),
+                m.text.left(24)));
+        }
+        const QString picked = QInputDialog::getItem(this, QStringLiteral("修订标记"),
+            QStringLiteral("选择修订"), ids, 0, false, &ok);
+        if (!ok || picked.isEmpty()) return;
+        const QString id = picked.section(QStringLiteral(" — "), 0, 0);
+        const paper::RevisionEdit edit = action == QStringLiteral("接受修订")
+            ? paper::RevisionCodec::accept(source, id) : paper::RevisionCodec::reject(source, id);
+        if (!edit.valid) {
+            setStatus(QStringLiteral("未找到该修订"));
+            return;
+        }
+        model->applyEdit(edit.pos, edit.removed, edit.inserted, edit.label);
+    } else {
+        const QString fragment = QInputDialog::getText(this, QStringLiteral("修订标记"),
+            QStringLiteral("要标记的文本"), QLineEdit::Normal, QString(), &ok);
+        if (!ok || fragment.isEmpty()) return;
+        const int pos = source.indexOf(fragment);
+        if (pos < 0) {
+            setStatus(QStringLiteral("文档中没有找到该文本"));
+            return;
+        }
+        const QString author = QInputDialog::getText(this, QStringLiteral("修订标记"),
+            QStringLiteral("作者"), QLineEdit::Normal, QStringLiteral("me"), &ok);
+        if (!ok) return;
+        const QString id = paper::RevisionCodec::newId(author);
+        const paper::RevisionEdit edit = action == QStringLiteral("标记选中文本为插入")
+            ? paper::RevisionCodec::markInsert(source, pos, fragment, id, author)
+            : paper::RevisionCodec::markDelete(source, pos, fragment.size(), id, author);
+        if (!edit.valid) {
+            setStatus(QStringLiteral("修订标记创建失败"));
+            return;
+        }
+        model->applyEdit(edit.pos, edit.removed, edit.inserted, edit.label);
+    }
+
+    const QString updated = model->source();
+    m_sourceEditor->setSourceSilently(updated);
+    m_visualEditor->renderProjection();
+    markDirty();
+    refreshAllPanels();
+    setStatus(QStringLiteral("修订已写回源码，可撤销"));
+}
+
+void MainWindow::onChangePageMargins() {
+    static const QStringList presets = {
+        QStringLiteral("窄 · 1.27 cm"), QStringLiteral("标准 · 2.54 cm"),
+        QStringLiteral("宽 · 3.18 cm"), QStringLiteral("自定义…")};
+    bool ok = false;
+    const QString picked = QInputDialog::getItem(this, QStringLiteral("页边距"),
+                                                 QStringLiteral("选择页边距"), presets, 1, false, &ok);
+    if (!ok || picked.isEmpty()) return;
+    double cm = m_config.pageMarginCm;
+    if (picked == presets.at(0)) cm = 1.27;
+    else if (picked == presets.at(1)) cm = 2.54;
+    else if (picked == presets.at(2)) cm = 3.18;
+    else {
+        cm = QInputDialog::getDouble(this, QStringLiteral("自定义页边距"),
+                                     QStringLiteral("四边页边距（cm）"), cm, 0.5, 6.0, 2, &ok);
+        if (!ok) return;
+    }
+
+    m_config.pageMarginCm = cm;
+    m_config.save();
+    if (m_wordShell && m_wordShell->paperPage()) {
+        m_wordShell->paperPage()->setContentMargin(qRound(cm * 38));
+    }
+
+    QString src = activeModel()->source();
+    const QString geom = QStringLiteral("\\geometry{paper=a4paper,margin=%1cm}")
+                             .arg(cm, 0, 'f', 2);
+    const QRegularExpression re(QStringLiteral("\\\\geometry\\s*\\{[^}]*\\}"));
+    if (src.contains(re)) src.replace(re, geom);
+    else {
+        int at = src.indexOf(QStringLiteral("\\begin{document}"));
+        if (at < 0) at = src.indexOf(QChar('\n'));
+        if (at < 0) at = src.size();
+        else if (src.at(at) == QChar('\n')) ++at;
+        src.insert(at, geom + QChar('\n'));
+    }
+    if (!src.contains(QStringLiteral("\\usepackage{geometry}"))) {
+        int at = src.indexOf(QChar('\n'));
+        src.insert(at < 0 ? 0 : at + 1, QStringLiteral("\\usepackage{geometry}\n"));
+    }
+    if (src != activeModel()->source()) {
+        activeModel()->replaceAll(src, QStringLiteral("page-margins"));
+        m_sourceEditor->setSourceSilently(src);
+        m_visualEditor->renderProjection();
+        markDirty();
+        refreshAllPanels();
+    }
+    setStatus(QStringLiteral("页边距已设为 %1 cm（可撤销）").arg(cm, 0, 'f', 2));
+}
+
+void MainWindow::applyLayoutFromConfig() {
+    const QStringList parts = m_config.editorSplitRatio.split(QLatin1Char(':'));
+    if (parts.size() == 2) {
+        const int a = parts.at(0).toInt();
+        const int b = parts.at(1).toInt();
+        if (a > 0 && b > 0) m_userEditorSizes = {a, b};
+    }
+    const int width = qBound(320, m_config.sideDockWidth, 2000);
+    resizeDocks({m_sideDock}, {width}, Qt::Horizontal);
+    if (m_latexShell) m_latexShell->restoreLayout(m_config);
+    if (m_wordShell) m_wordShell->restoreLayout(m_config);
+    const int mode = qBound(0, m_config.viewMode, 1);
+    m_lastMode = 1 - mode; // 强制 setViewMode 执行切换
+    setViewMode(mode);
+    applyPdfPanePlacement();
+}
+
+void MainWindow::captureLayoutToConfig() {
+    if (m_latexShell) m_latexShell->saveLayout(m_config);
+    if (m_wordShell) m_wordShell->saveLayout(m_config);
+    m_config.latexTriPaneEnabled = m_actTriPane && m_actTriPane->isChecked();
+    m_config.viewMode = m_lastMode;
+    if (m_sideDock && m_sideDock->isVisible()) {
+        m_config.sideDockWidth = m_sideDock->width();
+    }
+}
+
+void MainWindow::updateFormatToolbarState() {
+    if (!m_visualEditor || !m_ribbonBar) return;
+    int srcPos = 0;
+    int srcLen = 0;
+    if (!m_visualEditor->viewSelectionToSource(&srcPos, &srcLen)) return;
+
+    QAction* bold = m_ribbonBar->action(QStringLiteral("formatBold"));
+    QAction* italic = m_ribbonBar->action(QStringLiteral("formatItalic"));
+    QAction* underline = m_ribbonBar->action(QStringLiteral("formatUnderline"));
+    QAction* alignLeft = m_ribbonBar->action(QStringLiteral("formatAlignLeft"));
+    QAction* alignCenter = m_ribbonBar->action(QStringLiteral("formatAlignCenter"));
+    QAction* alignRight = m_ribbonBar->action(QStringLiteral("formatAlignRight"));
+    QAction* bullet = m_ribbonBar->action(QStringLiteral("formatListBullet"));
+    QAction* number = m_ribbonBar->action(QStringLiteral("formatListNumber"));
+    QComboBox* styleCombo = m_ribbonBar->comboBox(QStringLiteral("formatStyleCombo"));
+    if (!bold || !italic || !underline || !alignLeft || !alignCenter || !alignRight
+        || !bullet || !number || !styleCombo) return;
+
+    const QSignalBlocker b1(bold), b2(italic), b3(underline), b4(alignLeft),
+        b5(alignCenter), b6(alignRight), b7(bullet), b8(number), b9(styleCombo);
+    const QString src = activeModel()->source();
+    bold->setChecked(paper::FormatCommands::inlineState(
+                         src, srcPos, srcLen, QStringLiteral("textbf")) == paper::Tri::On);
+    italic->setChecked(paper::FormatCommands::inlineState(
+                           src, srcPos, srcLen, QStringLiteral("emph")) == paper::Tri::On);
+    underline->setChecked(paper::FormatCommands::inlineState(
+                              src, srcPos, srcLen, QStringLiteral("underline")) == paper::Tri::On);
+
+    const QPair<int, int> pr = paper::FormatCommands::paragraphRange(src, srcPos);
+    const QString line = src.mid(pr.first, pr.second - pr.first);
+    alignCenter->setChecked(line.contains(QStringLiteral("\\begin{center}")));
+    alignLeft->setChecked(line.contains(QStringLiteral("\\begin{flushleft}")));
+    alignRight->setChecked(line.contains(QStringLiteral("\\begin{flushright}")));
+    bullet->setChecked(line.contains(QStringLiteral("\\begin{itemize}")));
+    number->setChecked(line.contains(QStringLiteral("\\begin{enumerate}")));
+
+    int style = 0;
+    if (line.contains(QStringLiteral("\\section{"))) style = 1;
+    else if (line.contains(QStringLiteral("\\subsection{"))) style = 2;
+    else if (line.contains(QStringLiteral("\\subsubsection{"))) style = 3;
+    if (styleCombo->currentIndex() != style) styleCombo->setCurrentIndex(style);
+}
+
+void MainWindow::onFormatColor() {
+    const QColor color = QColorDialog::getColor(QColor(QStringLiteral("#1D4ED8")), this,
+                                                QStringLiteral("字体颜色"));
+    if (!color.isValid()) return;
+    m_visualEditor->applyFormat(paper::VisualEditor::FormatKind::Color, color.name().mid(1));
+}
+
+void MainWindow::onVisualInsertCitation() {
+    if (m_sideDock) m_sideDock->show();
+    if (m_sideTabs) m_sideTabs->setCurrentIndex(0);
+    if (m_bibPanel) {
+        m_bibPanel->refreshLocal();
+        m_bibPanel->setFocus();
+    }
+    setStatus(QStringLiteral("请在文献面板选择条目并点击“插入引用”，引用将插入当前可视化光标处"));
+}
+
+void MainWindow::onInsertTable() {
+    bool ok = false;
+    const int rows = QInputDialog::getInt(this, QStringLiteral("插入表格"),
+                                          QStringLiteral("行数："), 3, 1, 30, 1, &ok);
+    if (!ok) return;
+    const int cols = QInputDialog::getInt(this, QStringLiteral("插入表格"),
+                                          QStringLiteral("列数："), 3, 1, 10, 1, &ok);
+    if (!ok) return;
+    const QString spec(cols, QLatin1Char('l'));
+    QString snippet = QLatin1Char('\\') + QStringLiteral("begin{tabular}{") + spec +
+                      QLatin1Char('}') + QChar('\n') + QLatin1Char('\\') +
+                      QStringLiteral("hline") + QChar('\n');
+    for (int r = 0; r < rows; ++r) {
+        for (int c = 0; c < cols; ++c) {
+            snippet += QStringLiteral("内容 ") + QString::number(r + 1) + QLatin1Char('-') +
+                       QString::number(c + 1);
+            if (c + 1 < cols) snippet += QStringLiteral(" & ");
+        }
+        snippet += QStringLiteral(" \\\\") + QChar('\n') + QLatin1Char('\\') +
+                   QStringLiteral("hline") + QChar('\n');
+    }
+    snippet += QLatin1Char('\\') + QStringLiteral("end{tabular}");
+    m_visualEditor->insertLatexSnippet(snippet);
+}
+
+void MainWindow::onInsertImage() {
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("插入图片"), QString(),
+        QStringLiteral("图片 (*.png *.jpg *.jpeg *.pdf);;所有文件 (*.*)"));
+    if (path.isEmpty()) return;
+
+    QString source = activeModel()->source();
+    if (!source.contains(QStringLiteral("\\usepackage{graphicx}"))) {
+        const int newline = source.indexOf(QChar('\n'));
+        const int at = newline < 0 ? 0 : newline + 1;
+        source.insert(at, QStringLiteral("\\usepackage{graphicx}\n"));
+        activeModel()->replaceAll(source, QStringLiteral("add-graphicx"));
+        m_sourceEditor->setSourceSilently(source);
+        m_visualEditor->renderProjection();
+    }
+    const QString snippet = QLatin1Char('\\') + QStringLiteral("includegraphics[width=0.8\\textwidth]{") +
+                            path + QLatin1Char('}');
+    m_visualEditor->insertLatexSnippet(snippet);
+}
+
+void MainWindow::onOpenFile() {
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("打开 LaTeX 文件"), QString(),
+        QStringLiteral("LaTeX (*.tex);;所有文件 (*.*)"));
+    if (path.isEmpty()) return;
+    openFileQuiet(path);
+}
+
+bool MainWindow::openFileQuiet(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        setStatus(QStringLiteral("无法打开文件：") + file.errorString());
+        return false;
+    }
+    QTextStream in(&file);
+    const QString content = in.readAll();
+    file.close();
+
+    if (m_activeDocHost) showDocumentHost(nullptr);
+    m_currentFile = path;
+    m_libraryManager.setProjectFile(path);
+    applyLibraryScope();
+    activeModel()->replaceAll(content, QStringLiteral("open"));
+    m_sourceEditor->setSourceSilently(activeModel()->source());
+    m_visualEditor->setResourceDirectory(QFileInfo(path).absolutePath());
+    m_visualEditor->renderProjection();
+    m_dirty = false;
+    updateTitle();
+
+    // 同目录 references.bib 并入当前作用域的活动库（项目隔离后即项目库）。
+    QString status = QStringLiteral("已打开 ") + QFileInfo(path).fileName();
+    const QDir dir = QFileInfo(path).absoluteDir();
+    for (const QString& name : {QStringLiteral("references.bib"),
+                                QFileInfo(path).completeBaseName() + QStringLiteral(".bib")}) {
+        const QString bibPath = dir.absoluteFilePath(name);
+        if (!QFileInfo::exists(bibPath)) continue;
+        QFile bib(bibPath);
+        if (!bib.open(QIODevice::ReadOnly)) continue;
+        const PaperStudio::Bib::ParseResult parsed =
+            PaperStudio::Bib::parseBib(QString::fromUtf8(bib.readAll()));
+        bib.close();
+        int added = 0;
+        for (const PaperStudio::Bib::BibEntry& e : parsed.entries) {
+            if (m_library.add(e).action == QStringLiteral("added")) ++added;
+        }
+        m_library.save();
+        appendStatus(&status, QStringLiteral("%1 并入 %2 条文献").arg(name).arg(added));
+        break;
+    }
+    m_bibPanel->refreshLocal();
+    m_sessions.addRecent(path);
+    updateRecentMenu();
+    saveSessionState();
+    setStatus(status);
+    onHealthCheck();
+    refreshAllPanels();
+    if (m_config.collaborationEnabled) applyCollaborationConfig();
+    return true;
+}
+
+void MainWindow::onSaveFile() {
+    QString path = m_currentFile;
+    if (path.isEmpty()) {
+        path = QFileDialog::getSaveFileName(
+            this, QStringLiteral("保存 LaTeX 文件"), QString(),
+            QStringLiteral("LaTeX (*.tex);;所有文件 (*.*)"));
+        if (path.isEmpty()) return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, QStringLiteral("错误"),
+                             QStringLiteral("无法保存文件：") + file.errorString());
+        return;
+    }
+    paper::DocumentModel* model = activeModel();
+    QTextStream out(&file);
+    out << model->source();
+    file.close();
+    const bool wasUntitled = m_currentFile.isEmpty();
+    m_currentFile = path;
+    m_visualEditor->setResourceDirectory(QFileInfo(path).absolutePath());
+    if (wasUntitled) {
+        m_libraryManager.setProjectFile(path);
+        applyLibraryScope();
+    }
+    model->markClean();
+    if (m_activeDocHost && m_activeDocHost->session()) {
+        QString error;
+        if (!m_activeDocHost->session()->save(&error)) {
+            QMessageBox::warning(this, QStringLiteral("错误"), error);
+        } else {
+            m_activeDocHost->session()->setDirty(false);
+            if (m_workspace) {
+                m_workspace->updateDirty(m_activeDocHost->session()->id(), false);
+            }
+        }
+    }
+    mirrorActiveToGlobal();
+    m_dirty = false;
+    updateTitle();
+    m_sessions.clearSnapshot(path);
+    m_sessions.addRecent(path);
+    updateRecentMenu();
+    saveSessionState();
+    setStatus(QStringLiteral("已保存 ") + path);
+}
+
+void MainWindow::onUndo() {
+    paper::DocumentModel* model = activeModel();
+    if (model->undo()) {
+        m_sourceEditor->setSourceSilently(model->source());
+        activeController()->onSourceEdited(qMin(m_sourceEditor->textCursor().position(),
+                                                model->source().size()));
+        m_visualEditor->renderProjection();
+        refreshOutlines();
+        updateFormatToolbarState();
+        checkHealthQuiet();
+        onCursorNodeChanged(m_visualEditor->nodeIdAtViewPos(
+            m_visualEditor->textCursor().position()));
+        mirrorActiveToGlobal();
+        markDirty();
+        syncDirtyFromSource();
+    }
+}
+
+void MainWindow::onRedo() {
+    paper::DocumentModel* model = activeModel();
+    if (model->redo()) {
+        m_sourceEditor->setSourceSilently(model->source());
+        activeController()->onSourceEdited(qMin(m_sourceEditor->textCursor().position(),
+                                                model->source().size()));
+        m_visualEditor->renderProjection();
+        refreshOutlines();
+        updateFormatToolbarState();
+        checkHealthQuiet();
+        onCursorNodeChanged(m_visualEditor->nodeIdAtViewPos(
+            m_visualEditor->textCursor().position()));
+        mirrorActiveToGlobal();
+        markDirty();
+        syncDirtyFromSource();
+    }
+}
+
+void MainWindow::updateModeLabel() {
+    paper::DocumentModel* model = activeModel();
+    const bool sourceMode = activeController()->mode() == paper::EditMode::Source;
+    const QString modeText = sourceMode ? QStringLiteral("源码模式")
+                                        : QStringLiteral("可视化模式");
+    const int nodeCount = model->ast() ? model->ast()->children.size() : 0;
+    setStatus(QStringLiteral("当前：%1　节点：%2　字符：%3")
+                  .arg(modeText)
+                  .arg(nodeCount)
+                  .arg(model->source().size()));
+    if (m_wordShell) {
+        const paper::TextStats stats = paper::TextStatistics::count(model->source());
+        m_wordShell->setWordCount(stats.words, stats.estimatedPages);
+    }
+}
+
+void MainWindow::onCitationKeysRequested(const QStringList& keys) {
+    if (keys.isEmpty()) return;
+    if (m_sourceEditor->toPlainText() != activeModel()->source()) syncFromSource();
+
+    int offset = (activeController()->mode() == paper::EditMode::Source)
+                     ? m_sourceEditor->textCursor().position()
+                     : m_visualEditor->viewCursorToSource();
+    offset = qBound(0, offset, activeModel()->source().size());
+
+    bool movedFromPreamble = false;
+    const QPair<QString, int> result = PaperStudio::Bib::CitationService::insertCitation(
+        activeModel()->source(), offset, keys, QStringLiteral("cite"), &movedFromPreamble);
+    activeModel()->replaceAll(result.first, QStringLiteral("insert-citation"));
+    markDirty();
+    m_sourceEditor->setSourceSilently(result.first);
+    QTextCursor cursor = m_sourceEditor->textCursor();
+    cursor.setPosition(qBound(0, result.second, result.first.size()));
+    m_sourceEditor->setTextCursor(cursor);
+    m_visualEditor->renderProjection();
+
+    onHealthCheck();
+    refreshAllPanels();
+    if (movedFromPreamble) {
+        setStatus(QStringLiteral("光标原在导言区，引用已自动插入到正文开头（\\begin{document} 后）"));
+    }
+}
+
+bool MainWindow::checkHealthQuiet() {
+    const PaperStudio::Bib::HealthReport report =
+        PaperStudio::Bib::CitationService::checkHealth(activeModel()->source(), m_library);
+
+    QSet<int> lines;
+    QStringList details;
+    for (auto it = report.missing.constBegin(); it != report.missing.constEnd(); ++it) {
+        for (int line : it.value()) {
+            lines.insert(line);
+            details << QStringLiteral("%1（第 %2 行）").arg(it.key()).arg(line);
+        }
+    }
+    for (const QString& empty : report.emptyCitations) {
+        details << QStringLiteral("空引用 %1（请在源码模式删除）").arg(empty);
+    }
+    m_citeErrorLines = lines;
+    m_lastMissingDetails = details;
+    m_lastMissingMap = report.missing;
+    updateErrorMarks();
+
+    if (details.isEmpty()) {
+        setStatus(QStringLiteral("引用健康：%1 处引用 / %2 条文献 · 未引用 %3 条")
+                      .arg(report.occurrences.size())
+                      .arg(m_library.all().size())
+                      .arg(report.unreferenced.size()));
+        if (m_bibPanel) m_bibPanel->setHealthHint(QString());
+        return false;
+    }
+
+    const QString summary = QStringLiteral("断链 %1 处：%2")
+                                .arg(details.size())
+                                .arg(details.mid(0, 3).join(QStringLiteral("、")));
+    setStatus(summary);
+    if (m_bibPanel) {
+        m_bibPanel->setHealthHint(
+            QStringLiteral("引用断链（非阻塞）：%1。可在源码中红色行查看，或点「检查断链」查看全部。")
+                .arg(details.mid(0, 6).join(QStringLiteral("、"))));
+    }
+    return true;
+}
+
+void MainWindow::onHealthCheck() {
+    checkHealthQuiet();
+}
+
+void MainWindow::onCheckLinksExplicit() {
+    const bool missing = checkHealthQuiet();
+    if (!missing) {
+        setStatus(QStringLiteral("引用健康：全部 citation key 均已在本地库找到"));
+        return;
+    }
+    QMessageBox::warning(this, QStringLiteral("引用断链"),
+                         QStringLiteral("以下 citation key 未在本地库找到：\n")
+                             + m_lastMissingDetails.mid(0, 12).join(QStringLiteral("\n")));
+}
+
+void MainWindow::updateErrorMarks() {
+    QSet<int> all = m_compileErrorLines;
+    all.unite(m_citeErrorLines);
+    m_sourceEditor->setErrorLines(all);
+}
+
+void MainWindow::onCitationHover(int offset, QPoint globalPos) {
+    bool found = false;
+    const PaperStudio::Bib::CiteOccurrence occ =
+        PaperStudio::Bib::CitationService::citationAt(activeModel()->source(), offset, &found);
+    if (!found || occ.keys.isEmpty()) {
+        QToolTip::hideText();
+        return;
+    }
+    QToolTip::showText(globalPos + QPoint(14, 18),
+                       paper::citationCardHtml(occ.keys, m_library),
+                       this, QRect(), 15000);
+}
+
+void MainWindow::onCitationHoverEnd() {
+    QToolTip::hideText();
+}
+
+void MainWindow::onFixCitations() {
+    const PaperStudio::Bib::HealthReport report =
+        PaperStudio::Bib::CitationService::checkHealth(activeModel()->source(), m_library);
+    if (report.missing.isEmpty() && report.emptyCitations.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("引用健康"),
+                                 QStringLiteral("当前文档没有断链引用。"));
+        return;
+    }
+    if (report.missing.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("引用健康"),
+            QStringLiteral("未发现断链 key，但存在 %1 条空引用：\n%2\n\n请在源码模式删除这些命令。")
+                .arg(report.emptyCitations.size())
+                .arg(report.emptyCitations.mid(0, 12).join(QStringLiteral("\n"))));
+        return;
+    }
+
+    paper::CitationFixDialog dialog(report, &m_library, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const QList<paper::CitationFixDialog::Fix> fixes = dialog.fixes();
+    if (fixes.isEmpty()) return;
+
+    const QString updated = paper::applyCitationFixes(activeModel()->source(), fixes);
+    if (updated == activeModel()->source()) return;
+    activeModel()->replaceAll(updated, QStringLiteral("fix-citations"));
+    markDirty();
+    m_sourceEditor->setSourceSilently(updated);
+    m_visualEditor->renderProjection();
+    onHealthCheck();
+    refreshAllPanels();
+    setStatus(QStringLiteral("已应用 %1 项修复（可撤销）").arg(fixes.size()));
+}
+
+void MainWindow::onRefreshCitationFormat(const QString& styleId) {
+    const QString before = activeModel()->source();
+    const QHash<QString, QString> labels =
+        PaperStudio::Bib::CitationService::citationLabels(before, m_library, styleId);
+    const QString command =
+        PaperStudio::Bib::CitationService::citationCommandForStyle(styleId);
+
+    // 先把全文 cite 命令统一为当前样式对应的 natbib 命令，
+    // 让 PDF 编译结果也与可视化中的 [1] / (作者, 年份) 一致。
+    QString after = before;
+    const QList<PaperStudio::Bib::CiteOccurrence> cites =
+        PaperStudio::Bib::CitationService::scanCitations(before);
+    for (int i = cites.size() - 1; i >= 0; --i) {
+        const auto& occ = cites.at(i);
+        const QString replacement = QStringLiteral("\\") + command + QLatin1Char('{')
+            + occ.keys.join(QLatin1Char(',')) + QLatin1Char('}');
+        after.replace(occ.start, occ.end - occ.start, replacement);
+    }
+
+    const bool authorDate = command == QStringLiteral("citep");
+    const QString fromOpt = authorDate ? QStringLiteral("numbers") : QStringLiteral("authoryear");
+    const QString toOpt = authorDate ? QStringLiteral("authoryear") : QStringLiteral("numbers");
+    after.replace(QStringLiteral("\\usepackage[") + fromOpt + QStringLiteral("]{gbt7714}"),
+                  QStringLiteral("\\usepackage[") + toOpt + QStringLiteral("]{gbt7714}"));
+    const QString fromBst = authorDate ? QStringLiteral("gbt7714-numerical")
+                                       : QStringLiteral("gbt7714-author-date");
+    const QString toBst = authorDate ? QStringLiteral("gbt7714-author-date")
+                                     : QStringLiteral("gbt7714-numerical");
+    after.replace(QStringLiteral("\\bibliographystyle{") + fromBst + QLatin1Char('}'),
+                  QStringLiteral("\\bibliographystyle{") + toBst + QLatin1Char('}'));
+
+    m_visualEditor->setCitationLabels(labels);
+    if (after != before) {
+        activeModel()->replaceAll(after, QStringLiteral("refresh-citation-format"));
+        markDirty();
+        m_sourceEditor->setSourceSilently(after);
+    }
+    m_visualEditor->renderProjection();
+    onHealthCheck();
+    refreshAllPanels();
+    setStatus(QStringLiteral("已更新引用格式：%1（%2 处引用）")
+                  .arg(PaperStudio::Bib::CitationFormatter::styleName(styleId))
+                  .arg(cites.size()));
+}
+
+void MainWindow::onSettings() {
+    captureLayoutToConfig();
+    paper::SettingsDialog dialog(m_config, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    m_config = dialog.config();
+    m_config.save();
+    applyConfig();
+    setStatus(QStringLiteral("设置已保存"));
+}
+
+void MainWindow::onCheckUpdate() {
+    if (m_updateWatcher) {
+        setStatus(QStringLiteral("更新检查已在进行中"));
+        return;
+    }
+    if (m_config.updateManifestUrl.trimmed().isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("检查更新"),
+                                 QStringLiteral("请先在「设置 → 更新」中填写更新清单 URL。"));
+        return;
+    }
+
+    auto* watcher = new QFutureWatcher<QPair<paper::update::UpdateInfo, QString>>(this);
+    m_updateWatcher = watcher;
+    connect(watcher, &QFutureWatcher<QPair<paper::update::UpdateInfo, QString>>::finished,
+            this, &MainWindow::onUpdateChecked);
+    {
+        QSettings settings;
+        settings.setValue(QStringLiteral("update/lastCheckMs"),
+                          QDateTime::currentMSecsSinceEpoch());
+    }
+    const QString url = m_config.updateManifestUrl.trimmed();
+    watcher->setFuture(QtConcurrent::run([url]() {
+        paper::update::UpdateChecker checker;
+        QString error;
+        const paper::update::UpdateInfo info = checker.check(url, &error);
+        return qMakePair(info, error);
+    }));
+    setStatus(QStringLiteral("正在检查更新…"));
+}
+
+void MainWindow::onUpdateChecked() {
+    auto* watcher = static_cast<QFutureWatcher<QPair<paper::update::UpdateInfo, QString>>*>(sender());
+    if (!watcher) return;
+    const QPair<paper::update::UpdateInfo, QString> result = watcher->result();
+    watcher->deleteLater();
+    if (m_updateWatcher == watcher) m_updateWatcher = nullptr;
+
+    if (!result.first.isValid()) {
+        const QString message = result.second.isEmpty()
+                                    ? QStringLiteral("更新清单无效") : result.second;
+        setStatus(QStringLiteral("检查更新失败：%1").arg(message));
+        return;
+    }
+    const paper::update::UpdateInfo& info = result.first;
+    if (!paper::update::UpdateChecker::isNewer(
+            info.version, QCoreApplication::applicationVersion())) {
+        setStatus(QStringLiteral("已是最新版本 %1")
+                      .arg(QCoreApplication::applicationVersion()));
+        return;
+    }
+
+    const QString detail = info.notes.isEmpty()
+                               ? info.version : QStringLiteral("%1\n\n%2").arg(info.version, info.notes);
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("发现新版本"),
+        QStringLiteral("当前版本：%1\n可用版本：%2\n\n%3\n\n是否下载？")
+            .arg(QCoreApplication::applicationVersion(), info.version, detail),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (answer != QMessageBox::Yes || info.downloadUrl.isEmpty()) return;
+
+    if (m_downloadWatcher) {
+        setStatus(QStringLiteral("更新下载已在进行中"));
+        return;
+    }
+    auto* downloadWatcher = new QFutureWatcher<paper::update::DownloadResult>(this);
+    m_downloadWatcher = downloadWatcher;
+    connect(downloadWatcher, &QFutureWatcher<paper::update::DownloadResult>::finished,
+            this, &MainWindow::onUpdateDownloaded);
+    const QString url = info.downloadUrl;
+    const QString sha = info.sha256;
+    const qint64 size = info.size;
+    downloadWatcher->setFuture(QtConcurrent::run([url, sha, size]() {
+        paper::update::UpdateChecker checker;
+        return checker.download(url, sha, QString(), size);
+    }));
+    setStatus(QStringLiteral("正在下载更新 %1…").arg(info.version));
+}
+
+void MainWindow::onUpdateDownloaded() {
+    auto* watcher = static_cast<QFutureWatcher<paper::update::DownloadResult>*>(sender());
+    if (!watcher) return;
+    const paper::update::DownloadResult result = watcher->result();
+    watcher->deleteLater();
+    if (m_downloadWatcher == watcher) m_downloadWatcher = nullptr;
+    if (!result.ok) {
+        setStatus(QStringLiteral("下载更新失败：%1").arg(result.error));
+        QMessageBox::warning(this, QStringLiteral("下载失败"), result.error);
+        return;
+    }
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("更新已下载"),
+        QStringLiteral("校验通过：\n%1\n\n现在打开安装程序？（下载的是便携包时仅打开所在目录）")
+            .arg(result.filePath),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (answer != QMessageBox::Yes) return;
+    QString error;
+    if (!paper::update::UpdateChecker::install(result.filePath, &error)) {
+        QMessageBox::warning(this, QStringLiteral("无法启动更新"), error);
+    }
+}
+
+void MainWindow::onCompile() {
+    if (m_compileWatcher) {
+        setStatus(QStringLiteral("编译进行中…"));
+        return;
+    }
+    if (m_sourceEditor->toPlainText() != activeModel()->source()) syncFromSource();
+
+    const QString sourceDir = m_currentFile.isEmpty()
+        ? QString()
+        : QFileInfo(m_currentFile).absoluteDir().absolutePath();
+    const paper::CompileSessionResult session = paper::prepareCompile(
+        activeModel()->source(),
+        PaperStudio::Bib::writeBib(m_library.all()),
+        buildWorkDir(), QString(), QString(), sourceDir);
+    if (!session.ok) {
+        QMessageBox::warning(this, QStringLiteral("编译准备失败"), session.error);
+        return;
+    }
+    m_lineOffset = session.lineOffset;
+    m_actCompile->setEnabled(false);
+    setStatus(QStringLiteral("正在编译（Tectonic）…"));
+
+    auto* watcher = new QFutureWatcher<paper::CompileResult>(this);
+    m_compileWatcher = watcher;
+    connect(watcher, &QFutureWatcher<paper::CompileResult>::finished,
+            this, &MainWindow::onCompileFinished);
+    const QString tectonic = m_tectonicPath;
+    const int timeoutMs = m_compileTimeoutMs;
+    watcher->setFuture(QtConcurrent::run([tectonic, session, timeoutMs]() {
+        paper::CompileService service;
+        service.setTectonicPath(tectonic);
+        return service.compile(session.texPath, session.outDir, true, timeoutMs);
+    }));
+}
+
+void MainWindow::onCompileFinished() {
+    auto* watcher = static_cast<QFutureWatcher<paper::CompileResult>*>(sender());
+    if (!watcher) return;
+    const paper::CompileResult result = watcher->result();
+    watcher->deleteLater();
+    if (m_compileWatcher == watcher) m_compileWatcher = nullptr;
+    m_actCompile->setEnabled(true);
+
+    QSet<int> lines;
+    QStringList messages;
+    for (const paper::CompileError& error : result.errors) {
+        if (error.kind != QStringLiteral("error") || error.line < 1) continue;
+        const int userLine = error.line - m_lineOffset;
+        if (userLine >= 1) {
+            lines.insert(userLine);
+            messages << QStringLiteral("第 %1 行：%2").arg(userLine).arg(error.message);
+        }
+    }
+    m_compileErrorLines = lines;
+    updateErrorMarks();
+    refreshAllPanels();
+    if (m_latexShell) m_latexShell->logPanel()->setResult(result, m_lineOffset);
+    m_lastCompilePdf = result.pdfPath;
+    m_lastCompileLog = result.log;
+
+    if (result.ok && !result.pdfPath.isEmpty()) {
+        m_pdfPreview->loadPdf(result.pdfPath);
+        // 显示侧栏后布局会重算，显式回到首页顶端，避免预览从第二页开始。
+        m_pdfPreview->resetToStart();
+        m_sideDock->show();
+        m_sideTabs->setCurrentIndex(1);
+        if (!result.synctexPath.isEmpty() && m_synctex.parseFile(result.synctexPath)) {
+            m_pdfPreview->setSyncTex(&m_synctex);
+        }
+        setStatus(QStringLiteral("编译成功 · %1 ms · SyncTeX %2 点 · %3")
+                      .arg(result.durationMs)
+                      .arg(m_synctex.pointCount())
+                      .arg(QFileInfo(result.pdfPath).fileName()));
+        return;
+    }
+
+    const QString detail = messages.mid(0, 8).join(QStringLiteral("\n"));
+    setStatus(QStringLiteral("编译失败：") + (detail.isEmpty() ? result.log.left(120) : detail.left(120)));
+    QMessageBox::warning(this, QStringLiteral("编译失败"),
+                         QStringLiteral("Tectonic 返回失败。\n\n")
+                             + (detail.isEmpty() ? QStringLiteral("（日志见下）") : detail)
+                             + QStringLiteral("\n\n日志摘录：\n") + result.log.left(1200));
+}
+
+void MainWindow::onVisualEditRequested(const QString& nodeId, QPoint globalPos) {
+    Q_UNUSED(globalPos);
+    if (m_syncing) return;
+    if (m_sourceEditor->toPlainText() != activeModel()->source()) syncFromSource();
+
+    const paper::AstNode* node = activeModel()->sourceMap().nodeById(nodeId);
+    if (!node) {
+        setStatus(QStringLiteral("节点已变化，请重新选择"));
+        return;
+    }
+    auto commitStructuredEdit = [this](int pos, int removed,
+                                       const QString& inserted, const QString& label) {
+        activeModel()->applyEdit(pos, removed, inserted, label);
+        activeController()->onSourceEdited(pos + inserted.size());
+        mirrorActiveToGlobal();
+        markDirty();
+        m_sourceEditor->setSourceSilently(activeModel()->source());
+        m_visualEditor->renderProjection();
+        onHealthCheck();
+        refreshAllPanels();
+    };
+
+    if (node->type == paper::NodeType::Table) {
+        paper::TableGrid grid =
+            paper::TableAst::parse(activeModel()->source(), node->start, node->end);
+        if (grid.rows <= 0 || grid.cols <= 0) {
+            setStatus(QStringLiteral("表格结构无法解析，请在源码中编辑"));
+            return;
+        }
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("结构化表格编辑"));
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* canvas = new paper::TableCanvasWidget(&dialog);
+        canvas->setGrid(grid);
+        auto* buttons = new QDialogButtonBox(
+            QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        layout->addWidget(canvas, 1);
+        layout->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        if (grid.hasUnsupported) {
+            setStatus(QStringLiteral("表格含嵌套/复杂宏，未识别部分将按原文保留"));
+        }
+        if (dialog.exec() != QDialog::Accepted) return;
+        const QString latex = paper::TableAst::toLatex(canvas->getGrid());
+        const int removed = node->end - node->start;
+        if (latex == activeModel()->source().mid(node->start, removed)) return;
+        commitStructuredEdit(node->start, removed, latex,
+                             QStringLiteral("table-structure-edit"));
+        setStatus(QStringLiteral("已更新表格结构（单步可撤销）"));
+        return;
+    }
+
+    if (node->type == paper::NodeType::MathInline ||
+        node->type == paper::NodeType::MathDisplay) {
+        const paper::NodeCapability mathCap =
+            paper::NodeEditor::capability(node, activeModel()->source());
+        if (!mathCap.textEditable) {
+            setStatus(QStringLiteral("公式内容为空或不可编辑：") + mathCap.reason);
+            return;
+        }
+        const QString oldLatex = activeModel()->source().mid(
+            mathCap.textStart, mathCap.textEnd - mathCap.textStart);
+        const QString newLatex = paper::FormulaEditorDialog::edit(oldLatex, this);
+        if (newLatex.isEmpty() || newLatex == oldLatex) return;
+        commitStructuredEdit(mathCap.textStart,
+                             mathCap.textEnd - mathCap.textStart,
+                             newLatex, QStringLiteral("formula-structure-edit"));
+        setStatus(QStringLiteral("已更新公式（单步可撤销）"));
+        return;
+    }
+
+    const paper::NodeCapability cap =
+        paper::NodeEditor::capability(node, activeModel()->source());
+    if (!cap.textEditable && !cap.propertiesEditable && !cap.rawEditable) {
+        setStatus(QStringLiteral("该节点不可可视化编辑：") + cap.reason);
+        return;
+    }
+
+    NodeEditDialog dialog(node, cap, activeModel()->source(), this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const QVector<paper::NodeEdit> edits = dialog.edits();
+    if (edits.isEmpty()) return;
+
+    int cursor = -1;
+    const QString updated = paper::NodeEditor::applyEdits(activeModel()->source(), edits, &cursor);
+    if (updated == activeModel()->source()) return;
+
+    activeModel()->replaceAll(updated, QStringLiteral("visual-node-edit"));
+    activeController()->onSourceEdited(qBound(0, cursor, updated.size()));
+    mirrorActiveToGlobal();
+    markDirty();
+    m_sourceEditor->setSourceSilently(updated);
+    QTextCursor c = m_sourceEditor->textCursor();
+    c.setPosition(qBound(0, cursor, updated.size()));
+    m_sourceEditor->setTextCursor(c);
+    m_visualEditor->renderProjection();
+
+    const paper::AstNode* n = activeModel()->sourceMap().nodeAtSource(qMax(0, cursor - 1));
+    m_visualEditor->highlightNode(n ? n->id : QString());
+    onHealthCheck();
+    setStatus(QStringLiteral("已更新节点（%1 项源码变更，可撤销）").arg(edits.size()));
+}
+
+void MainWindow::onVisualInsertRequested(const QString& nodeId, QPoint globalPos) {
+    Q_UNUSED(globalPos);
+    if (m_syncing) return;
+    const paper::AstNode* node = activeModel()->sourceMap().nodeById(nodeId);
+    if (!node) {
+        setStatus(QStringLiteral("节点已变化，请重新选择"));
+        return;
+    }
+
+    const QStringList kinds = {
+        QStringLiteral("新章节 \\section"),
+        QStringLiteral("新小节 \\subsection"),
+        QStringLiteral("强调文本 \\textbf"),
+        QStringLiteral("普通段落")
+    };
+    bool ok = false;
+    const QString kind = QInputDialog::getItem(
+        this, QStringLiteral("插入节点"), QStringLiteral("在选中节点后插入："),
+        kinds, 0, false, &ok);
+    if (!ok || kind.isEmpty()) return;
+    const QString text = QInputDialog::getText(
+        this, QStringLiteral("插入节点"), QStringLiteral("内容："),
+        QLineEdit::Normal, QStringLiteral("新内容"), &ok);
+    if (!ok || text.isEmpty()) return;
+
+    QString snippet;
+    if (kind == kinds.at(0) || kind == kinds.at(1)) {
+        const QString cmd = kind == kinds.at(0)
+                                ? QStringLiteral("section") : QStringLiteral("subsection");
+        snippet = QStringLiteral("\\%1{%2}").arg(cmd, text);
+    } else if (kind == kinds.at(2)) {
+        snippet = QStringLiteral("\\textbf{%1}").arg(text);
+    } else {
+        snippet = text;
+    }
+
+    // 避免与插入点两侧已有换行重复：插入点后已有换行则只补前置换行。
+    const QString& src = activeModel()->source();
+    const bool nextNewline = node->end < src.size() && src.at(node->end) == QLatin1Char('\n');
+    const bool prevNewline = node->end > 0 && src.at(node->end - 1) == QLatin1Char('\n');
+    if (nextNewline) {
+        snippet.prepend(QLatin1Char('\n'));
+    } else {
+        if (!prevNewline) snippet.prepend(QLatin1Char('\n'));
+        snippet.append(QLatin1Char('\n'));
+    }
+
+    const paper::NodeEdit edit = paper::NodeEditor::insertAfter(
+        activeModel()->source(), node, snippet, QStringLiteral("visual-insert"));
+    if (!edit.ok) {
+        setStatus(edit.error);
+        return;
+    }
+    int cursor = -1;
+    const QString updated = paper::NodeEditor::applyEdits(
+        activeModel()->source(), QVector<paper::NodeEdit>{edit}, &cursor);
+    activeModel()->replaceAll(updated, QStringLiteral("visual-insert"));
+    markDirty();
+    m_sourceEditor->setSourceSilently(updated);
+    QTextCursor c = m_sourceEditor->textCursor();
+    c.setPosition(qBound(0, cursor, updated.size()));
+    m_sourceEditor->setTextCursor(c);
+    m_visualEditor->renderProjection();
+    m_visualEditor->highlightNode(QString());
+    onHealthCheck();
+    setStatus(QStringLiteral("已在节点后插入 %1（可撤销）").arg(kind));
+}
+
+void MainWindow::onVisualNodeSelected(const QString& nodeId) {
+    const paper::AstNode* node = activeModel()->sourceMap().nodeById(nodeId);
+    if (!node) {
+        setStatus(QStringLiteral("未选中节点"));
+        return;
+    }
+    const paper::NodeCapability cap =
+        paper::NodeEditor::capability(node, activeModel()->source());
+    const QString ability = cap.textEditable
+                                ? QStringLiteral("可编辑文本")
+                                : (cap.rawEditable ? QStringLiteral("可编辑原始 LaTeX")
+                                                   : (cap.propertiesEditable
+                                                          ? QStringLiteral("仅属性可编辑")
+                                                          : cap.reason));
+    QString hint;
+    if (node->type == paper::NodeType::Table || node->type == paper::NodeType::Image) {
+        hint = QStringLiteral("　受保护对象：双击改列宽/尺寸；编辑单元格内容请右键「在源码中显示」");
+    }
+    setStatus(QStringLiteral("节点：%1 · %2%3")
+                  .arg(paper::NodeEditor::describeNode(node), ability, hint));
+}
+
+void MainWindow::onCursorNodeChanged(const QString& nodeId) {
+    if (!m_wordShell) return;
+    if (nodeId.isEmpty()) {
+        m_wordShell->setNodeHint(QStringLiteral("普通文本：可直接打字；受保护对象请双击编辑"));
+        return;
+    }
+    const paper::AstNode* node = activeModel()->sourceMap().nodeById(nodeId);
+    if (!node) return;
+    const paper::NodeCapability cap =
+        paper::NodeEditor::capability(node, activeModel()->source());
+    QString ability;
+    if (cap.textEditable) ability = QStringLiteral("可直接打字 / 双击编辑");
+    else if (cap.rawEditable) ability = QStringLiteral("双击编辑原始 LaTeX");
+    else if (cap.propertiesEditable) ability = QStringLiteral("双击编辑属性");
+    else ability = cap.reason;
+    m_wordShell->setNodeHint(QStringLiteral("%1 · %2")
+                                 .arg(paper::NodeEditor::describeNode(node), ability));
+}
+
+void MainWindow::onVisualFindRequested(const QString& text, bool backward) {
+    if (text.isEmpty()) return;
+    if (activeController()->mode() != paper::EditMode::Visual) setViewMode(1);
+    if (!m_visualEditor->findText(text, backward)) {
+        setStatus(QStringLiteral("未找到：") + text);
+    }
+}
+
+void MainWindow::onVisualReplaceRequested(const QString& find, const QString& replacement) {
+    if (find.isEmpty()) return;
+    if (activeController()->mode() != paper::EditMode::Visual) setViewMode(1);
+    if (!m_visualEditor->findText(find, false)) {
+        setStatus(QStringLiteral("未找到：") + find);
+        return;
+    }
+    QTextCursor c = m_visualEditor->textCursor();
+    c.insertText(replacement);  // 经 VisualEditor::syncDocumentToSource 统一回写源码
+    m_visualEditor->setTextCursor(c);
+    setStatus(QStringLiteral("已替换一处（可撤销）"));
+}
+
+void MainWindow::onVisualReplaceAllRequested(const QString& find, const QString& replacement) {
+    if (find.isEmpty()) return;
+    const QString source = activeModel()->source();
+    const int count = source.count(find);
+    if (count == 0) {
+        setStatus(QStringLiteral("未找到：") + find);
+        return;
+    }
+    const QString updated = QString(source).replace(find, replacement);
+    activeModel()->replaceAll(updated, QStringLiteral("replace-all"));
+    m_sourceEditor->setSourceSilently(updated);
+    m_visualEditor->renderProjection();
+    markDirty();
+    onHealthCheck();
+    refreshAllPanels();
+    setStatus(QStringLiteral("已替换 %1 处（可撤销）").arg(count));
+}
+
+void MainWindow::onInsertCrossRef() {
+    paper::DocumentModel* model = activeModel();
+    const paper::StructureTree tree =
+        paper::StructureConverter::fromAst(model->ast(), model->source());
+    QStringList keys;
+    for (paper::StructureNode* node : tree.nodesWithRole(paper::StructureRole::Label)) {
+        const QString key = node->props.value(QStringLiteral("key")).toString();
+        if (!key.isEmpty() && !keys.contains(key)) keys.append(key);
+    }
+    for (paper::StructureNode* node : tree.nodesWithRole(paper::StructureRole::Figure)) {
+        const QString key = node->props.value(QStringLiteral("key")).toString();
+        if (!key.isEmpty() && !keys.contains(key)) keys.append(key);
+    }
+    if (keys.isEmpty()) {
+        setStatus(QStringLiteral("文档中尚无可用于交叉引用的 \\label"));
+        return;
+    }
+    paper::CrossRefDialog dialog(keys, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const QString key = dialog.selectedKey();
+    if (key.isEmpty()) return;
+    if (activeController()->mode() != paper::EditMode::Visual) setViewMode(1);
+    m_visualEditor->insertLatexSnippet(QStringLiteral("\\ref{%1}").arg(key));
+    setStatus(QStringLiteral("已插入交叉引用 \\ref{%1}").arg(key));
+}
+
+void MainWindow::onEditImageSize() {
+    if (activeController()->mode() != paper::EditMode::Visual) setViewMode(1);
+    setStatus(QStringLiteral("请在图片芯片上双击，或按 F2 打开尺寸编辑"));
+    onEditCurrentNode();
+}
+
+void MainWindow::onShowNodeInSource(int sourceOffset) {
+    setViewMode(0);
+    QTextCursor c = m_sourceEditor->textCursor();
+    c.setPosition(qBound(0, sourceOffset, activeModel()->source().size()));
+    m_sourceEditor->setTextCursor(c);
+    m_sourceEditor->setFocus();
+    setStatus(QStringLiteral("已在源码中定位到该节点"));
+}
+
+void MainWindow::onVisualMessage(const QString& message) {
+    setStatus(message);
+}
+
+void MainWindow::onEditCurrentNode() {
+    QString id;
+    if (activeController()->mode() == paper::EditMode::Source) {
+        const paper::AstNode* n =
+            activeModel()->sourceMap().nodeAtSource(m_sourceEditor->textCursor().position());
+        if (n) id = n->id;
+    } else {
+        // 光标停在受保护芯片右侧时，nodeIdAtViewPos 会返回后一个文本节点；
+        // 优先取前一个非文本节点，确保 Ribbon「编辑节点…」命中芯片本身。
+        const int pos = m_visualEditor->textCursor().position();
+        id = m_visualEditor->nodeIdAtViewPos(pos);
+        const paper::AstNode* n = activeModel()->sourceMap().nodeById(id);
+        if ((!n || n->type == paper::NodeType::Text) && pos > 0) {
+            const QString prev = m_visualEditor->nodeIdAtViewPos(pos - 1);
+            const paper::AstNode* pn = activeModel()->sourceMap().nodeById(prev);
+            if (pn && pn->type != paper::NodeType::Text) id = prev;
+        }
+    }
+    if (id.isEmpty()) {
+        setStatus(QStringLiteral("当前位置没有可编辑节点"));
+        return;
+    }
+    onVisualEditRequested(id, QPoint());
+}
+
+void MainWindow::onInsertCurrentNode() {
+    QString id;
+    if (activeController()->mode() == paper::EditMode::Source) {
+        const paper::AstNode* n =
+            activeModel()->sourceMap().nodeAtSource(m_sourceEditor->textCursor().position());
+        if (n) id = n->id;
+    } else {
+        const int pos = m_visualEditor->textCursor().position();
+        id = m_visualEditor->nodeIdAtViewPos(pos);
+        const paper::AstNode* n = activeModel()->sourceMap().nodeById(id);
+        if ((!n || n->type == paper::NodeType::Text) && pos > 0) {
+            const QString prev = m_visualEditor->nodeIdAtViewPos(pos - 1);
+            const paper::AstNode* pn = activeModel()->sourceMap().nodeById(prev);
+            if (pn && pn->type != paper::NodeType::Text) id = prev;
+        }
+    }
+    if (id.isEmpty()) {
+        setStatus(QStringLiteral("当前位置没有可插入的节点"));
+        return;
+    }
+    onVisualInsertRequested(id, QPoint());
+}
+
+void MainWindow::onPdfLocationRequested(int line, int column) {
+    const QString source = activeModel()->source();
+    int offset = 0;
+    for (int current = 1; current < line && offset < source.size(); ++current) {
+        const int newline = source.indexOf(QChar('\n'), offset);
+        if (newline < 0) {
+            offset = source.size();
+            break;
+        }
+        offset = newline + 1;
+    }
+    offset = qBound(0, offset + qMax(0, column - 1), source.size());
+
+    if (m_lastMode == 1) {
+        // Word 壳内反定位：留在 Word，滚到对应投影位置并高亮节点。
+        const int projPos = activeController()->switchToVisual(offset);
+        m_visualEditor->renderProjection(projPos);
+        const QString nodeId = m_visualEditor->nodeIdAtViewPos(
+            qMin(projPos, m_visualEditor->document()->characterCount() - 1));
+        m_visualEditor->highlightNode(nodeId);
+        m_visualEditor->setFocus();
+        setStatus(QStringLiteral("已在 Word 中定位（点「在源码中显示」查看源码行）"));
+        return;
+    }
+    activeController()->switchToSource(offset);
+    QTextCursor cursor = m_sourceEditor->textCursor();
+    cursor.setPosition(offset);
+    m_sourceEditor->setTextCursor(cursor);
+    m_sourceEditor->setFocus();
+}
