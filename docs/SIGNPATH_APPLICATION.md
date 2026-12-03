@@ -2,7 +2,7 @@
 
 This file contains the ready-to-paste answers for the SignPath Foundation open source code signing application at **https://signpath.org/apply**.
 
-Replace `<owner>` and `<repo>` with the actual GitHub owner and repository name before submitting.
+Repository URLs below are filled in for `Jefed322/thesium`. Verify each link is reachable before submitting.
 
 ## Pre-submission checklist
 
@@ -15,9 +15,9 @@ Replace `<owner>` and `<repo>` with the actual GitHub owner and repository name 
 - [x] GitHub Actions builds and tests on GitHub-hosted runners (`.github/workflows/ci.yml`)
 - [x] Release workflow uploads an unsigned artifact before requesting a signature (`.github/workflows/release-signpath.yml`)
 - [x] `actions/upload-artifact@v4` used for artifact origin verification
-- [ ] Repository made public and pushed to GitHub
+- [x] Repository made public and pushed to GitHub
 - [ ] All maintainers' GitHub accounts have 2FA enabled
-- [ ] Public Releases page available (tag `v*` release)
+- [ ] GitHub Release published after signing approval (source tag `v6.0.0` already exists)
 - [ ] SignPath account created with 2FA enabled
 
 ## Actual form observed on 2026-12-03
@@ -35,7 +35,7 @@ The live page at `https://signpath.org/apply` shows these fields in order:
 9. Required consent checkbox for storing and processing personal data.
 10. `Submit` button.
 
-Two blockers prevent automated submission: the Repository URL must point to a real public repository, and the reCAPTCHA requires a human. GitHub is currently not signed in on this machine, so no public repository could be created.
+The Repository URL now points to the real public repository. The remaining blockers are the reCAPTCHA and the final Submit action, both of which require a human.
 
 ## Application form answers (English)
 
@@ -48,31 +48,31 @@ Thesium
 **Repository URL**
 
 ```
-https://github.com/<owner>/<repo>
+https://github.com/Jefed322/thesium
 ```
 
 **Project home page**
 
 ```
-https://github.com/<owner>/<repo>
+https://github.com/Jefed322/thesium
 ```
 
 **Download page**
 
 ```
-https://github.com/<owner>/<repo>/releases
+https://github.com/Jefed322/thesium/releases
 ```
 
 **Releases page**
 
 ```
-https://github.com/<owner>/<repo>/releases
+https://github.com/Jefed322/thesium/releases
 ```
 
 **License**
 
 ```
-MIT (https://github.com/<owner>/<repo>/blob/main/LICENSE)
+MIT (https://github.com/Jefed322/thesium/blob/main/LICENSE)
 ```
 
 **Short description**
@@ -84,7 +84,13 @@ Thesium is an open-source LaTeX editor with a source-mode IDE and a Word-like vi
 **Is the project already released?**
 
 ```
-Yes. Windows portable releases are published on the GitHub Releases page. The current release line is v6.0.0. Linux and macOS builds are produced by CI workflows.
+Pre-release stage. The public source repository and the v6.0.0 source tag are available; Windows portable artifacts are produced by GitHub Actions but are not yet attached as a GitHub Release because Authenticode signing is pending SignPath approval. Linux and macOS CI workflows are also present.
+```
+
+**Reputation**
+
+```
+Thesium was first published as a public repository on 2026-12-03 and is at an early stage. We do not yet have media coverage, public download statistics, or community discussions that would support a claim of broad adoption. The verifiable public record is the source repository (https://github.com/Jefed322/thesium), its public commit history and issue tracker, the v6.0.0 source tag (https://github.com/Jefed322/thesium/tree/v6.0.0), and the GitHub Actions workflows that build and test the Windows artifacts from source on GitHub-hosted runners. We are applying to the SignPath Foundation at this initial public-release stage so that Windows users receive signed artifacts from the start; we will publish release download statistics and community links as the project grows.
 ```
 
 **What do you want to sign?**
@@ -102,13 +108,13 @@ GitHub Actions on GitHub-hosted windows-2022 runners. See .github/workflows/ci.y
 **Code signing policy URL**
 
 ```
-https://github.com/<owner>/<repo>/blob/main/CODE_SIGNING_POLICY.md
+https://github.com/Jefed322/thesium/blob/main/CODE_SIGNING_POLICY.md
 ```
 
 **Privacy policy URL**
 
 ```
-https://github.com/<owner>/<repo>/blob/main/PRIVACY.md
+https://github.com/Jefed322/thesium/blob/main/PRIVACY.md
 ```
 
 **Team members and roles**
