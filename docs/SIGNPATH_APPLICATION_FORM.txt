@@ -1,0 +1,50 @@
+SignPath Foundation application — paste-ready answers
+Open https://signpath.org/apply and paste the matching value into each field.
+
+Project Name
+Thesium
+
+Repository URL
+https://github.com/OWNER/REPONAME
+
+Homepage URL
+https://github.com/OWNER/REPONAME
+
+License
+MIT (LICENSE file in the repository root)
+
+Short description
+Thesium is an open-source LaTeX editor with a source-mode IDE and a Word-like visual editing mode. It targets both LaTeX users and Word-style users who need bidirectional, lossless editing of .tex documents. Windows releases are built from the public GitHub repository using GitHub Actions on GitHub-hosted runners. The project is licensed under MIT.
+
+Is the project already released?
+Yes. Windows portable releases are published on the GitHub Releases page. The current release line is v6.0.0. Linux and macOS builds are produced by CI workflows.
+
+What do you want to sign?
+The Windows portable release artifacts produced by GitHub Actions: Thesium.exe and the Windows portable ZIP package that contains it. No executable is manually built or uploaded from a local machine for release signing.
+
+Build system
+GitHub Actions on GitHub-hosted windows-2022 runners. See .github/workflows/ci.yml and .github/workflows/release-signpath.yml in the repository.
+
+Code signing policy URL
+https://github.com/OWNER/REPONAME/blob/main/CODE_SIGNING_POLICY.md
+
+Privacy policy URL
+https://github.com/OWNER/REPONAME/blob/main/PRIVACY.md
+
+Team members and roles
+Repository maintainers listed in the public GitHub repository. A submitter starts the signing request from GitHub Actions; a different maintainer with two-factor authentication approves it. The release manager publishes only artifacts whose Authenticode signature was verified. See CODE_SIGNING_POLICY.md.
+
+MFA
+Two-factor authentication is enabled for all maintainers' GitHub accounts and will be enabled for the SignPath account.
+
+Third-party components
+The release package contains Qt runtime DLLs (LGPL-3.0), Tectonic (Apache-2.0) and Pandoc (GPL-2.0-or-later, invoked as a separate process). Provenance and license texts are documented in THIRD_PARTY_LICENSES.md and THIRD_PARTY_NOTICES.md.
+
+Please specify the exact source (optional)
+Public GitHub repository for Thesium.
+
+Remember to:
+1. Tick the required Code of Conduct checkbox.
+2. Complete the reCAPTCHA.
+3. Tick the required personal-data consent checkbox.
+4. Click Submit.
