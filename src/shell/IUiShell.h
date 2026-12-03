@@ -6,7 +6,7 @@ class QWidget;
 
 namespace paper {
 
-class AppConfig;
+struct AppConfig;
 
 /**
  * 一套独立 UI 外壳（v5.3）。
