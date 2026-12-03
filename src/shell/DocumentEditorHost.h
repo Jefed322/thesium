@@ -9,7 +9,7 @@ class QWidget;
 
 namespace paper {
 
-class AppConfig;
+struct AppConfig;
 class BiProjectionController;
 class DocumentModel;
 class LatexModeShell;
