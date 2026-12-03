@@ -1,0 +1,192 @@
+name: Release (SignPath signing)
+
+# Official release path for Thesium.
+# Builds unsigned artifacts on GitHub-hosted runners, uploads them as a GitHub
+# Actions artifact (required for SignPath origin verification), submits a
+# signing request to SignPath, verifies the returned signature, and publishes
+# only the verified signed package.
+#
+# Required repository secrets:
+#   SIGNPATH_API_TOKEN             API token scoped to the SignPath project
+#   SIGNPATH_ORGANIZATION_ID       SignPath organization ID
+#   SIGNPATH_PROJECT_SLUG          SignPath project slug
+#   SIGNPATH_SIGNING_POLICY_SLUG   SignPath signing policy slug
+#
+# The SignPath Artifact Configuration root must be <zip-file> so that
+# Thesium.exe inside the portable ZIP is signed and a signed ZIP is returned.
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, e.g. 6.0.0'
+        required: true
+        default: '6.0.0'
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  build-unsigned:
+    name: Build and test unsigned artifact
+    runs-on: windows-2022
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    env:
+      QT_VERSION: 6.8.3
+      QT_ARCH: win64_msvc2019_64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $v = "${{ github.event.inputs.version }}"
+          } else {
+            $v = "${{ github.ref_name }}".TrimStart('v')
+          }
+          if (-not ($v -match '^\d+\.\d+\.\d+')) { throw "Invalid version: $v" }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: ${{ env.QT_ARCH }}
+          modules: qtpdf qtwebsockets
+          cache: true
+          set-env: true
+
+      - name: Fetch release tools (Tectonic, Pandoc)
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'release-tools'
+          New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+
+          $tectonicZip = Join-Path $tmp 'tectonic.zip'
+          Invoke-WebRequest -Uri 'https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-x86_64-pc-windows-msvc.zip' -OutFile $tectonicZip
+          $expected = 'f61ce51f0b0ade1015b7de7ef368541c5424e9756ecbd0d7af97d6d48030845f'
+          $actual = (Get-FileHash -LiteralPath $tectonicZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Tectonic SHA-256 mismatch: $actual" }
+          $tectonicDir = Join-Path $tmp 'tectonic'
+          Expand-Archive -LiteralPath $tectonicZip -DestinationPath $tectonicDir -Force
+          $tectonicExe = Get-ChildItem -Path $tectonicDir -Filter 'tectonic.exe' -Recurse -File | Select-Object -First 1
+          if (-not $tectonicExe) { throw 'tectonic.exe not found in official archive' }
+          New-Item -ItemType Directory -Path 'tools\tectonic\msvc' -Force | Out-Null
+          Copy-Item -LiteralPath $tectonicExe.FullName -Destination 'tools\tectonic\msvc\tectonic.exe' -Force
+
+          $pandocZip = Join-Path $tmp 'pandoc.zip'
+          Invoke-WebRequest -Uri 'https://github.com/jgm/pandoc/releases/download/3.6.4/pandoc-3.6.4-windows-x86_64.zip' -OutFile $pandocZip
+          $pandocDir = Join-Path $tmp 'pandoc'
+          Expand-Archive -LiteralPath $pandocZip -DestinationPath $pandocDir -Force
+          $pandocExe = Get-ChildItem -Path $pandocDir -Filter 'pandoc.exe' -Recurse -File | Select-Object -First 1
+          if (-not $pandocExe) { throw 'pandoc.exe not found in official archive' }
+          New-Item -ItemType Directory -Path 'tools\pandoc\windows' -Force | Out-Null
+          Copy-Item -LiteralPath $pandocExe.FullName -Destination 'tools\pandoc\windows\pandoc.exe' -Force
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" -DBUILD_TESTING=ON
+          cmake --build build --parallel 4
+
+      - name: Test (full ctest)
+        shell: pwsh
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Package unsigned portable ZIP
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File packaging\windows\build_package.ps1 `
+            -QtBin "$env:QT_ROOT_DIR\bin" `
+            -Version "$env:APP_VERSION"
+          $zip = "packaging\windows\Thesium-$env:APP_VERSION-portable.zip"
+          if (-not (Test-Path -LiteralPath $zip)) { throw "Missing package: $zip" }
+
+      - name: Record unsigned hash
+        id: hash
+        shell: pwsh
+        run: |
+          $zip = "packaging\windows\Thesium-$env:APP_VERSION-portable.zip"
+          $h = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+          "sha256=$h" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "unsigned SHA-256 = $h"
+
+      - name: Upload unsigned artifact
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: Thesium-${{ steps.version.outputs.version }}-unsigned
+          path: packaging/windows/Thesium-${{ steps.version.outputs.version }}-portable.zip
+          if-no-files-found: error
+
+  sign-and-release:
+    name: Sign via SignPath and publish
+    needs: build-unsigned
+    runs-on: windows-2022
+    steps:
+      - name: Download unsigned artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Thesium-${{ needs.build-unsigned.outputs.version }}-unsigned
+          path: unsigned
+
+      - name: Submit SignPath signing request
+        id: signpath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ needs.build-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Verify signed executable
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path signed -Filter '*.zip' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $zip) { throw "No signed ZIP returned by SignPath" }
+          $extract = Join-Path $env:RUNNER_TEMP 'signed-check'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extract -Force
+          $exe = Get-ChildItem -Path $extract -Filter 'Thesium.exe' -Recurse -File | Select-Object -First 1
+          if (-not $exe) { throw "Thesium.exe not found in the signed ZIP" }
+          $sig = Get-AuthenticodeSignature -LiteralPath $exe.FullName
+          Write-Host "Authenticode status: $($sig.Status)"
+          Write-Host "Signer: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "Invalid signature: $($sig.StatusMessage)" }
+          $hash = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
+          "signed SHA-256 = $hash"
+          "signed-zip=$($zip.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $hash | Out-File -FilePath signed/SHA256SUMS.txt -Encoding utf8
+
+      - name: Create signed GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.build-unsigned.outputs.version }}
+          name: Thesium v${{ needs.build-unsigned.outputs.version }}
+          body: |
+            Signed Windows portable build, produced on GitHub-hosted runners.
+            Unsigned build SHA-256: ${{ needs.build-unsigned.outputs.sha256 }}
+            Signing request: ${{ steps.signpath.outputs.signing-request-web-url }}
+            Full test suite passed before signing.
+          files: |
+            signed/*.zip
+            signed/SHA256SUMS.txt
+          fail_on_unmatched_files: false
