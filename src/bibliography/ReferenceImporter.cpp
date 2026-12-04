@@ -6,6 +6,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 namespace PaperStudio::Bib {
 
@@ -70,7 +73,23 @@ QByteArray ReferenceImporter::stripBom(QByteArray data) {
 }
 
 QString ReferenceImporter::textOf(const QByteArray& data) {
-    return QString::fromUtf8(stripBom(data));
+    const QByteArray cleaned = stripBom(data);
+    const QString utf8 = QString::fromUtf8(cleaned);
+    if (!utf8.contains(QChar::ReplacementCharacter)) return utf8;
+
+    // v6.1.0: UTF-8 解码失败时回退到 GB18030/GBK（知网、万方中文题录常见编码）。
+#ifdef Q_OS_WIN
+    // Windows 下用系统 API 处理 CP936/GB18030，无需额外 Qt 模块。
+    const int wideLen = MultiByteToWideChar(936, 0, cleaned.constData(),
+                                            cleaned.size(), nullptr, 0);
+    if (wideLen > 0) {
+        QString out(wideLen, Qt::Uninitialized);
+        MultiByteToWideChar(936, 0, cleaned.constData(), cleaned.size(),
+                            reinterpret_cast<wchar_t*>(out.data()), wideLen);
+        if (!out.contains(QChar::ReplacementCharacter)) return out;
+    }
+#endif
+    return utf8;
 }
 
 ReferenceImporter::Format ReferenceImporter::detectFormat(const QByteArray& data, const QString& path) {
@@ -78,6 +97,8 @@ ReferenceImporter::Format ReferenceImporter::detectFormat(const QByteArray& data
     if (suffix == QStringLiteral("bib") || suffix == QStringLiteral("bibtex")) return Format::Bib;
     if (suffix == QStringLiteral("enw")) return Format::Enw;
     if (suffix == QStringLiteral("ris")) return Format::Ris;
+    if (suffix == QStringLiteral("nbib") || suffix == QStringLiteral("nlm")) return Format::Nbib;
+    if (suffix == QStringLiteral("ciw")) return Format::Ciw;
 
     const QString text = textOf(data);
     // Qt 6 的 QString::contains(QRegularExpression) 不接受 PatternOptions 参数，
@@ -88,8 +109,17 @@ ReferenceImporter::Format ReferenceImporter::detectFormat(const QByteArray& data
         return text.contains(re);
     };
     if (hasLine(QStringLiteral("^[ \\t]*@[A-Za-z]+[ \\t]*\\{"))) return Format::Bib;
+    // PubMed nbib 必须先于 RIS：两者都使用 "XX  - value" 形式，
+    // 但 nbib 有 PMID/PMCID/LID/AID 等独有标签可区分。
+    if (hasLine(QStringLiteral("^(PMID|PMCID|LID|AID|MH|JT|DP)[ \\t]{0,2}-[ \\t]"))) {
+        return Format::Nbib;
+    }
     if (hasLine(QStringLiteral("^[A-Za-z][A-Za-z0-9][ \\t]{2}-[ \\t]"))) return Format::Ris;
     if (hasLine(QStringLiteral("^[ \\t]*%[A-Za-z0-9][ \\t]"))) return Format::Enw;
+    // Web of Science ciw: "FN <software>", "PT ", "AU ", "TI ", "ER "
+    if (hasLine(QStringLiteral("^FN [^\\r\\n]*")) && hasLine(QStringLiteral("^ER[ \\t]*$"))) {
+        return Format::Ciw;
+    }
     return Format::Unknown;
 }
 
@@ -98,6 +128,8 @@ QString ReferenceImporter::formatName(Format format) {
     case Format::Bib: return QStringLiteral("BibTeX");
     case Format::Enw: return QStringLiteral("EndNote");
     case Format::Ris: return QStringLiteral("RIS");
+    case Format::Nbib: return QStringLiteral("PubMed/NLM");
+    case Format::Ciw: return QStringLiteral("Web of Science");
     case Format::Auto: return QStringLiteral("auto");
     case Format::Unknown: break;
     }
@@ -123,11 +155,13 @@ ImportResult ReferenceImporter::fromData(const QByteArray& data, Format hint) {
     case Format::Bib: return parseBibData(data);
     case Format::Enw: return parseEnwData(data);
     case Format::Ris: return parseRisData(data);
+    case Format::Nbib: return parseNbibData(data);
+    case Format::Ciw: return parseCiwData(data);
     case Format::Auto:
     case Format::Unknown: break;
     }
     ImportResult result;
-    result.issues << QStringLiteral("Unrecognized reference format (expected .bib, .enw or .ris).");
+    result.issues << QStringLiteral("Unrecognized reference format (expected .bib, .enw, .ris, .nbib or .ciw).");
     return result;
 }
 
@@ -338,6 +372,163 @@ ImportResult ReferenceImporter::parseRisData(const QByteArray& data) {
 
     if (result.entries.isEmpty() && result.issues.isEmpty()) {
         result.issues << QStringLiteral("No RIS records found.");
+    }
+    return result;
+}
+
+ImportResult ReferenceImporter::parseNbibData(const QByteArray& data) {
+    ImportResult result;
+    QList<QString> used;
+    const QString text = textOf(data);
+    // PubMed nbib 标签形如 "TI  - Title" / "PMID- 12345" / "AU  - Author"
+    const QRegularExpression tagLine(QStringLiteral("^([A-Za-z]+)[ \\t]{0,2}-[ \\t]?(.*)$"));
+    BibEntry current;
+    QStringList authors;
+    QStringList keywords;
+    bool hasContent = false;
+    int recordIndex = 0;
+
+    auto finalize = [&]() {
+        if (!hasContent) return;
+        ++recordIndex;
+        put(&current, QStringLiteral("author"), authors.join(QStringLiteral(" and ")));
+        put(&current, QStringLiteral("keywords"), keywords.join(QStringLiteral(", ")));
+        if (current.get(QStringLiteral("year")).isEmpty()) {
+            put(&current, QStringLiteral("year"), fourDigitYear(current.get(QStringLiteral("date"))));
+        }
+        if (current.get(QStringLiteral("title")).isEmpty()) {
+            result.issues << QStringLiteral("PubMed record %1 has no title.").arg(recordIndex);
+        }
+        current.type = QStringLiteral("article");
+        current.key = uniqueKey(current, QStringLiteral("pmid"), recordIndex, used);
+        current.source = QStringLiteral("pubmed");
+        result.entries.append(current);
+        current = BibEntry();
+        authors.clear();
+        keywords.clear();
+        hasContent = false;
+    };
+
+    for (const QString& rawLine : text.split('\n')) {
+        const QString line = cleanLine(rawLine);
+        const QRegularExpressionMatch match = tagLine.match(line);
+        if (!match.hasMatch()) continue;
+        const QString tag = match.captured(1).toUpper();
+        const QString value = cleanLine(match.captured(2));
+        if (tag == QStringLiteral("PMID") || tag == QStringLiteral("PMCID")) {
+            if (hasContent) finalize();
+            put(&current, QStringLiteral("pmid"), value);
+            hasContent = true;
+            continue;
+        }
+        if (tag == QStringLiteral("ER")) { finalize(); continue; }
+        if (value.isEmpty()) continue;
+        hasContent = true;
+        if (tag == QStringLiteral("AU") || tag == QStringLiteral("A1")) {
+            authors << plainText(value);
+        } else if (tag == QStringLiteral("TI") || tag == QStringLiteral("BT")) {
+            put(&current, QStringLiteral("title"), plainText(value));
+        } else if (tag == QStringLiteral("JT") || tag == QStringLiteral("TA") || tag == QStringLiteral("T2")) {
+            put(&current, QStringLiteral("journal"), plainText(value));
+        } else if (tag == QStringLiteral("DP") || tag == QStringLiteral("Y1")) {
+            put(&current, QStringLiteral("date"), plainText(value));
+            put(&current, QStringLiteral("year"), fourDigitYear(value));
+        } else if (tag == QStringLiteral("VI")) {
+            put(&current, QStringLiteral("volume"), plainText(value));
+        } else if (tag == QStringLiteral("IP")) {
+            put(&current, QStringLiteral("number"), plainText(value));
+        } else if (tag == QStringLiteral("PG")) {
+            put(&current, QStringLiteral("pages"), plainText(value));
+        } else if (tag == QStringLiteral("LID") || tag == QStringLiteral("AID") || tag == QStringLiteral("DOI")) {
+            QString doi = plainText(value);
+            doi.remove(QRegularExpression(QStringLiteral(" \\[doi\\]$")));
+            put(&current, QStringLiteral("doi"), doi);
+        } else if (tag == QStringLiteral("AB")) {
+            put(&current, QStringLiteral("abstract"), plainText(value));
+        } else if (tag == QStringLiteral("MH") || tag == QStringLiteral("KW")) {
+            keywords << plainText(value);
+        } else if (tag == QStringLiteral("UR") || tag == QStringLiteral("URL")) {
+            put(&current, QStringLiteral("url"), plainText(value));
+        }
+    }
+    finalize();
+    if (result.entries.isEmpty() && result.issues.isEmpty()) {
+        result.issues << QStringLiteral("No PubMed records found.");
+    }
+    return result;
+}
+
+ImportResult ReferenceImporter::parseCiwData(const QByteArray& data) {
+    ImportResult result;
+    QList<QString> used;
+    const QString text = textOf(data);
+    // WoS ciw 标签形如 "AU author" / "TI title" / "SO source"
+    const QRegularExpression tagLine(QStringLiteral("^([A-Z][A-Z0-9])[ \\t]+(.+)$"));
+    BibEntry current;
+    QStringList authors;
+    QStringList keywords;
+    bool hasContent = false;
+    int recordIndex = 0;
+
+    auto finalize = [&]() {
+        if (!hasContent) return;
+        ++recordIndex;
+        put(&current, QStringLiteral("author"), authors.join(QStringLiteral(" and ")));
+        put(&current, QStringLiteral("keywords"), keywords.join(QStringLiteral(", ")));
+        if (current.get(QStringLiteral("year")).isEmpty()) {
+            put(&current, QStringLiteral("year"), fourDigitYear(current.get(QStringLiteral("date"))));
+        }
+        if (current.get(QStringLiteral("title")).isEmpty()) {
+            result.issues << QStringLiteral("Web of Science record %1 has no title.").arg(recordIndex);
+        }
+        current.type = QStringLiteral("article");
+        current.key = uniqueKey(current, QStringLiteral("wos"), recordIndex, used);
+        current.source = QStringLiteral("webofscience");
+        result.entries.append(current);
+        current = BibEntry();
+        authors.clear();
+        keywords.clear();
+        hasContent = false;
+    };
+
+    for (const QString& rawLine : text.split('\n')) {
+        const QString line = cleanLine(rawLine);
+        if (line.startsWith(QStringLiteral("ER"))) { finalize(); continue; }
+        const QRegularExpressionMatch match = tagLine.match(line);
+        if (!match.hasMatch()) continue;
+        const QString tag = match.captured(1).toUpper();
+        const QString value = cleanLine(match.captured(2));
+        if (tag == QStringLiteral("FN") || tag == QStringLiteral("VR")) continue;
+        if (value.isEmpty()) continue;
+        hasContent = true;
+        if (tag == QStringLiteral("AU")) {
+            authors << plainText(value);
+        } else if (tag == QStringLiteral("TI")) {
+            put(&current, QStringLiteral("title"), plainText(value));
+        } else if (tag == QStringLiteral("SO") || tag == QStringLiteral("JT") || tag == QStringLiteral("JF")) {
+            put(&current, QStringLiteral("journal"), plainText(value));
+        } else if (tag == QStringLiteral("PY") || tag == QStringLiteral("Y1")) {
+            put(&current, QStringLiteral("date"), plainText(value));
+            put(&current, QStringLiteral("year"), fourDigitYear(value));
+        } else if (tag == QStringLiteral("VL")) {
+            put(&current, QStringLiteral("volume"), plainText(value));
+        } else if (tag == QStringLiteral("IS")) {
+            put(&current, QStringLiteral("number"), plainText(value));
+        } else if (tag == QStringLiteral("PG") || tag == QStringLiteral("EP")) {
+            put(&current, QStringLiteral("pages"), plainText(value));
+        } else if (tag == QStringLiteral("DO") || tag == QStringLiteral("DI")) {
+            put(&current, QStringLiteral("doi"), plainText(value));
+        } else if (tag == QStringLiteral("AB")) {
+            put(&current, QStringLiteral("abstract"), plainText(value));
+        } else if (tag == QStringLiteral("DE") || tag == QStringLiteral("ID")) {
+            keywords << plainText(value);
+        } else if (tag == QStringLiteral("UR") || tag == QStringLiteral("LK")) {
+            put(&current, QStringLiteral("url"), plainText(value));
+        }
+    }
+    finalize();
+    if (result.entries.isEmpty() && result.issues.isEmpty()) {
+        result.issues << QStringLiteral("No Web of Science records found.");
     }
     return result;
 }

@@ -29,6 +29,8 @@ public:
         Bib,
         Enw,
         Ris,
+        Nbib,    // PubMed / NLM
+        Ciw,     // Web of Science
         Unknown
     };
 
@@ -41,6 +43,8 @@ public:
     static ImportResult parseBibData(const QByteArray& data);
     static ImportResult parseEnwData(const QByteArray& data);
     static ImportResult parseRisData(const QByteArray& data);
+    static ImportResult parseNbibData(const QByteArray& data);
+    static ImportResult parseCiwData(const QByteArray& data);
 
 private:
     static QByteArray stripBom(QByteArray data);
