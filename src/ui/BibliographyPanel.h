@@ -15,6 +15,9 @@ class QListWidget;
 class QPushButton;
 class QSplitter;
 class QTextBrowser;
+class QAction;
+
+namespace paper { class BibGroupTree; }
 
 namespace paper {
 
@@ -57,8 +60,19 @@ Q_SIGNALS:
     /** 用户点击“更新引用格式”：把当前样式的引用显示同步到全文所有视图。 */
     void citationFormatRefreshRequested(const QString& styleId);
     void libraryChanged();
+    /** 请求主窗口打开样式管理器 / 全文查找等全局功能。 */
+    void styleManagerRequested();
+    void fullTextRequested();
 
 private Q_SLOTS:
+    void onEditEntry();
+    void onFindDuplicates();
+    void onImportCenter();
+    void onExportCenter();
+    void onGroupSelected(const QString& groupId);
+    void onEntriesDropped(const QStringList& keys, const QString& groupId);
+    void onSortByColumn();
+    void onCopyCiteKeys();
     void onSearch();
     void onSearchFinished();
     void onInsertCitation();
@@ -109,6 +123,10 @@ private:
     QString detailLink() const;
 
     PaperStudio::Bib::LocalLibrary* m_library = nullptr;
+    BibGroupTree* m_groupTree = nullptr;
+    QString m_activeGroupId;
+    QString m_sortField;
+    Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
     QString m_cachePath;
     QStringList m_enabledSources;
     int m_cacheTtlHours = 1;

@@ -5,12 +5,22 @@
 #include "CitationMetadataCompleter.h"
 #include "ZoteroConnector.h"
 #include "OnlineAdapters.h"
+#include "BibGroupTree.h"
+#include "BibEntryEditDialog.h"
+#include "DuplicateDialog.h"
+#include "ImportCenterDialog.h"
+#include "ExportCenterDialog.h"
+#include "ImportFilter.h"
+#include "ReferenceExporter.h"
 
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
+#include <QDrag>
+#include <QFile>
 #include <QFileDialog>
+#include <QMimeData>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
@@ -163,12 +173,20 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
     actionRow->addWidget(m_completeButton);
     root->addLayout(actionRow);
 
-    // EndNote 风格：上方结果列表、下方详情卡片，单击条目即时刷新详情。
-    auto* split = new QSplitter(Qt::Vertical, this);
+    // v6.1.0：左侧分组树 + 右侧（结果列表 + 详情卡片）的双层 Splitter。
+    auto* outerSplit = new QSplitter(Qt::Horizontal, this);
+    outerSplit->setObjectName(QStringLiteral("bibGroupSplitter"));
+    m_groupTree = new BibGroupTree(outerSplit);
+    m_groupTree->setGroups(m_library->groups());
+
+    auto* split = new QSplitter(Qt::Vertical, outerSplit);
     split->setObjectName(QStringLiteral("bibDetailSplitter"));
     m_resultList = new QListWidget(split);
     m_resultList->setObjectName(QStringLiteral("bibResultList"));
-    m_resultList->setSelectionMode(QAbstractItemView::SingleSelection);
+    // EndNote 风格多选：Shift 连续 / Ctrl 非连续，支持一次插入多篇与批量操作
+    m_resultList->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_resultList->setDragEnabled(true);
+    m_resultList->setDefaultDropAction(Qt::MoveAction);
     m_detailView = new QTextBrowser(split);
     m_detailView->setObjectName(QStringLiteral("bibDetailView"));
     m_detailView->setOpenExternalLinks(true);
@@ -178,7 +196,16 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
     split->addWidget(m_detailView);
     split->setStretchFactor(0, 4);
     split->setStretchFactor(1, 5);
-    root->addWidget(split, 1);
+    outerSplit->addWidget(m_groupTree);
+    outerSplit->addWidget(split);
+    outerSplit->setStretchFactor(0, 1);
+    outerSplit->setStretchFactor(1, 4);
+    root->addWidget(outerSplit, 1);
+
+    connect(m_groupTree, &BibGroupTree::groupSelected,
+            this, &BibliographyPanel::onGroupSelected);
+    connect(m_groupTree, &BibGroupTree::entriesDropped,
+            this, &BibliographyPanel::onEntriesDropped);
 
     auto* detailActions = new QHBoxLayout;
     m_copyBibtexButton = new QPushButton(QStringLiteral("复制 BibTeX"), this);
@@ -225,6 +252,48 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
     importRow->addWidget(importBbt);
     importRow->addWidget(importZotero);
     root->addLayout(importRow);
+
+    // v6.1.0 EndNote 管理操作行
+    auto* manageRow = new QHBoxLayout;
+    auto* editButton = new QPushButton(QStringLiteral("编辑条目"), this);
+    editButton->setObjectName(QStringLiteral("bibEditEntry"));
+    editButton->setToolTip(QStringLiteral("编辑题录字段与研究笔记（EndNote Edit Reference）"));
+    connect(editButton, &QPushButton::clicked, this, &BibliographyPanel::onEditEntry);
+    auto* dupButton = new QPushButton(QStringLiteral("查重"), this);
+    dupButton->setObjectName(QStringLiteral("bibFindDuplicates"));
+    connect(dupButton, &QPushButton::clicked, this, &BibliographyPanel::onFindDuplicates);
+    auto* importCenterBtn = new QPushButton(QStringLiteral("导入中心"), this);
+    importCenterBtn->setObjectName(QStringLiteral("bibImportCenterButton"));
+    connect(importCenterBtn, &QPushButton::clicked, this, &BibliographyPanel::onImportCenter);
+    auto* exportCenterBtn = new QPushButton(QStringLiteral("导出中心"), this);
+    exportCenterBtn->setObjectName(QStringLiteral("bibExportCenterButton"));
+    connect(exportCenterBtn, &QPushButton::clicked, this, &BibliographyPanel::onExportCenter);
+    manageRow->addWidget(editButton);
+    manageRow->addWidget(dupButton);
+    manageRow->addWidget(importCenterBtn);
+    manageRow->addWidget(exportCenterBtn);
+    root->addLayout(manageRow);
+
+    // 排序行：按字段点击排序（EndNote 列头点击等价）
+    auto* sortRow = new QHBoxLayout;
+    sortRow->addWidget(new QLabel(QStringLiteral("排序"), this));
+    struct SortButton { const char* label; const char* field; };
+    const SortButton sortButtons[] = {
+        {"题名", "title"}, {"作者", "author"}, {"年份", "year"}, {"期刊", "journal"}
+    };
+    for (const auto& sb : sortButtons) {
+        auto* btn = new QPushButton(QString::fromUtf8(sb.label), this);
+        btn->setObjectName(QStringLiteral("bibSort_") + QString::fromUtf8(sb.field));
+        btn->setProperty("sortField", QString::fromUtf8(sb.field));
+        connect(btn, &QPushButton::clicked, this, &BibliographyPanel::onSortByColumn);
+        sortRow->addWidget(btn);
+    }
+    auto* copyCiteBtn = new QPushButton(QStringLiteral("复制引用键"), this);
+    copyCiteBtn->setObjectName(QStringLiteral("bibCopyCiteKeys"));
+    copyCiteBtn->setToolTip(QStringLiteral("复制选中条目的 \\cite{key1,key2}，可粘贴到 Word 或源码"));
+    connect(copyCiteBtn, &QPushButton::clicked, this, &BibliographyPanel::onCopyCiteKeys);
+    sortRow->addWidget(copyCiteBtn);
+    root->addLayout(sortRow);
 
     m_statusLabel = new QLabel(QStringLiteral("本地库：%1 条").arg(m_library->all().size()), this);
     m_statusLabel->setWordWrap(true);
@@ -328,10 +397,24 @@ void BibliographyPanel::refreshListTexts() {
         }
         const QString formatted = PaperStudio::Bib::CitationFormatter::format(
             entry, currentStyleId(), i + 1);
-        const QString prefix = item.kind == ItemKind::Local
+        QString prefix = item.kind == ItemKind::Local
             ? QStringLiteral("[本地 %1] ").arg(item.key)
             : QStringLiteral("[%1·在线] ").arg(item.record.source);
-        m_resultList->addItem(prefix + oneLine(formatted, 118));
+        // EndNote 风格状态列：已读黑点、星级、附件回形针
+        if (item.kind == ItemKind::Local) {
+            if (const auto* e = m_library->get(item.key)) {
+                if (!e->read) prefix += QStringLiteral("● ");
+                if (e->rating > 0) prefix += QString(e->rating, QChar(0x2605)) + QStringLiteral(" ");
+                if (!e->attachments.isEmpty() || !e->pdfPath.isEmpty()) {
+                    prefix += QStringLiteral("📎 ");
+                }
+            }
+        }
+        auto* listItem = new QListWidgetItem(prefix + oneLine(formatted, 118));
+        if (item.kind == ItemKind::Local && !item.key.isEmpty()) {
+            listItem->setData(Qt::UserRole, item.key);  // 供拖拽与详情使用
+        }
+        m_resultList->addItem(listItem);
     }
     if (selected >= 0 && selected < m_resultList->count()) {
         m_resultList->setCurrentRow(selected);
@@ -343,13 +426,22 @@ void BibliographyPanel::refreshLocal() {
     m_sourceCombo->setCurrentIndex(m_sourceCombo->findData(QStringLiteral("local")));
     m_searchEdit->clear();
     QVector<ItemData> items;
+    const bool byGroup = !m_activeGroupId.isEmpty()
+        && m_activeGroupId != QStringLiteral("__all__")
+        && m_activeGroupId != QStringLiteral("__trash__");
     for (const PaperStudio::Bib::BibEntry& e : m_library->all()) {
+        if (byGroup && e.groupId != m_activeGroupId) continue;
         ItemData d;
         d.kind = ItemKind::Local;
         d.key = e.key;
         items << d;
     }
-    fillItems(items, QStringLiteral("本地库：%1 条").arg(items.size()));
+    if (byGroup) {
+        const QString name = m_library->groups().find(m_activeGroupId).name;
+        fillItems(items, QStringLiteral("分组「%1」：%2 条").arg(name).arg(items.size()));
+    } else {
+        fillItems(items, QStringLiteral("本地库：%1 条").arg(items.size()));
+    }
 }
 
 void BibliographyPanel::updateButtons() {
@@ -859,6 +951,187 @@ void BibliographyPanel::onImportZotero() {
     emit libraryChanged();
     setStatus(QStringLiteral("Zotero 只读导入 %1 条：新增 %2，合并 %3")
                   .arg(entries.size()).arg(added).arg(merged));
+}
+
+// ---------------- v6.1.0 EndNote 风格管理操作 ----------------
+
+void BibliographyPanel::onEditEntry() {
+    bool ok = false;
+    QString error;
+    const PaperStudio::Bib::BibEntry current = entryForCurrentItem(&ok, &error);
+    if (!ok || current.key.isEmpty()) {
+        setStatus(QStringLiteral("请先选择一条本地文献再编辑"));
+        return;
+    }
+    BibEntryEditDialog dialog(current, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const PaperStudio::Bib::BibEntry updated = dialog.entry();
+    if (!m_library->update(current.key, updated)) {
+        setStatus(QStringLiteral("编辑失败：文献已不存在"));
+        return;
+    }
+    m_library->save();
+    Q_EMIT libraryChanged();
+    refreshLocal();
+    setStatus(QStringLiteral("已保存「%1」的修改与研究笔记").arg(current.key));
+}
+
+void BibliographyPanel::onFindDuplicates() {
+    const QList<PaperStudio::Bib::BibEntry> entries = m_library->all();
+    DuplicateDialog dialog(entries, this);
+    dialog.exec();
+    const auto resolutions = dialog.resolutions();
+    if (resolutions.isEmpty()) return;
+    int merged = 0, trashed = 0;
+    for (const auto& r : resolutions) {
+        if (r.action == DuplicateResolution::TrashSecond) {
+            if (m_library->remove(r.duplicateKey, true)) ++trashed;
+        } else if (r.action == DuplicateResolution::Merge) {
+            const auto* primary = m_library->get(r.preferredKey);
+            const auto* duplicate = m_library->get(r.duplicateKey);
+            if (!primary || !duplicate) continue;
+            PaperStudio::Bib::BibEntry mergedEntry = *primary;
+            for (auto it = duplicate->fields.constBegin(); it != duplicate->fields.constEnd(); ++it) {
+                if (mergedEntry.get(it.key()).isEmpty() && !it.value().isEmpty()) {
+                    mergedEntry.fields.insert(it.key(), it.value());
+                }
+            }
+            m_library->update(r.preferredKey, mergedEntry);
+            m_library->remove(r.duplicateKey, true);
+            ++merged;
+        }
+    }
+    if (merged + trashed > 0) {
+        m_library->save();
+        Q_EMIT libraryChanged();
+        refreshLocal();
+        setStatus(QStringLiteral("查重处理：合并 %1 条，移入回收站 %2 条").arg(merged).arg(trashed));
+    }
+}
+
+void BibliographyPanel::onImportCenter() {
+    ImportCenterDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const QString path = dialog.filePath();
+    if (path.isEmpty()) return;
+    const auto result = PaperStudio::Bib::ImportFilterRegistry::instance()
+                            .import(path, dialog.filterId());
+    int added = 0, merged = 0;
+    for (const auto& e : result.entries) {
+        const auto outcome = m_library->add(e);
+        if (outcome.action == QStringLiteral("added")) ++added;
+        if (outcome.action == QStringLiteral("merged")) ++merged;
+    }
+    if (added + merged > 0) {
+        m_library->save();
+        Q_EMIT libraryChanged();
+    }
+    refreshLocal();
+    if (!result.issues.isEmpty()) {
+        setStatus(QStringLiteral("导入完成：新增 %1，合并 %2；提示 %3")
+                      .arg(added).arg(merged).arg(result.issues.first()));
+    } else {
+        setStatus(QStringLiteral("导入完成：新增 %1，合并 %2").arg(added).arg(merged));
+    }
+}
+
+void BibliographyPanel::onExportCenter() {
+    QList<PaperStudio::Bib::BibEntry> entries;
+    const QList<QListWidgetItem*> selected = m_resultList ? m_resultList->selectedItems() : QList<QListWidgetItem*>();
+    if (!selected.isEmpty()) {
+        for (QListWidgetItem* item : selected) {
+            const int row = m_resultList->row(item);
+            if (row < 0 || row >= m_items.size()) continue;
+            if (m_items.at(row).kind == ItemKind::Local) {
+                if (const auto* e = m_library->get(m_items.at(row).key)) entries << *e;
+            }
+        }
+    }
+    if (entries.isEmpty()) entries = m_library->all();
+
+    ExportCenterDialog dialog(entries, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const QString path = dialog.filePath();
+    if (path.isEmpty()) return;
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        setStatus(QStringLiteral("导出失败：无法写入 ") + path);
+        return;
+    }
+    file.write(PaperStudio::Bib::ReferenceExporter::exportText(entries, dialog.format()).toUtf8());
+    file.close();
+    setStatus(QStringLiteral("已导出 %1 条到 %2").arg(entries.size()).arg(path));
+}
+
+void BibliographyPanel::onGroupSelected(const QString& groupId) {
+    m_activeGroupId = groupId;
+    if (groupId == QStringLiteral("__trash__")) {
+        fillItems({}, QStringLiteral("回收站：%1 条（使用编辑操作可恢复）")
+                       .arg(m_library->trashedEntries().size()));
+        return;
+    }
+    refreshLocal();
+}
+
+void BibliographyPanel::onEntriesDropped(const QStringList& keys, const QString& groupId) {
+    int changed = 0;
+    for (const QString& key : keys) {
+        if (m_library->setGroup(key, groupId)) ++changed;
+    }
+    if (changed > 0) {
+        m_library->save();
+        Q_EMIT libraryChanged();
+        refreshLocal();
+        setStatus(QStringLiteral("已将 %1 条文献移动到分组").arg(changed));
+    }
+}
+
+void BibliographyPanel::onSortByColumn() {
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button) return;
+    const QString field = button->property("sortField").toString();
+    if (field.isEmpty()) return;
+    m_sortOrder = (m_sortField == field && m_sortOrder == Qt::AscendingOrder)
+                      ? Qt::DescendingOrder : Qt::AscendingOrder;
+    m_sortField = field;
+
+    std::stable_sort(m_items.begin(), m_items.end(),
+        [this](const ItemData& a, const ItemData& b) {
+            QString va, vb;
+            const auto* ea = m_library->get(a.key);
+            const auto* eb = m_library->get(b.key);
+            va = ea ? ea->get(m_sortField) : a.record.title;
+            vb = eb ? eb->get(m_sortField) : b.record.title;
+            if (m_sortField == QStringLiteral("author")) {
+                va = ea ? ea->authors().value(0) : a.record.authors.value(0);
+                vb = eb ? eb->authors().value(0) : b.record.authors.value(0);
+            }
+            return m_sortOrder == Qt::AscendingOrder ? va < vb : va > vb;
+        });
+    refreshListTexts();
+    setStatus(QStringLiteral("已按 %1 %2 排序")
+                  .arg(field, m_sortOrder == Qt::AscendingOrder
+                                  ? QStringLiteral("升序") : QStringLiteral("降序")));
+}
+
+void BibliographyPanel::onCopyCiteKeys() {
+    QStringList keys;
+    const QList<QListWidgetItem*> selected = m_resultList ? m_resultList->selectedItems() : QList<QListWidgetItem*>();
+    if (!selected.isEmpty()) {
+        for (QListWidgetItem* item : selected) {
+            const int row = m_resultList->row(item);
+            if (row >= 0 && row < m_items.size() && !m_items.at(row).key.isEmpty()) {
+                keys << m_items.at(row).key;
+            }
+        }
+    }
+    if (keys.isEmpty()) {
+        setStatus(QStringLiteral("请先选择要复制引用键的文献"));
+        return;
+    }
+    const QString cite = QStringLiteral("\\cite{%1}").arg(keys.join(','));
+    QApplication::clipboard()->setText(cite);
+    setStatus(QStringLiteral("已复制 %1：%2").arg(cite));
 }
 
 } // namespace paper

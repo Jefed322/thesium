@@ -154,6 +154,11 @@ set(UI_SOURCES
     src/ui/FormulaEditorDialog.cpp
     src/ui/TemplateStyleDialog.cpp
     src/ui/CollaborationPanelDialog.cpp
+    src/ui/BibGroupTree.cpp
+    src/ui/BibEntryEditDialog.cpp
+    src/ui/DuplicateDialog.cpp
+    src/ui/ImportCenterDialog.cpp
+    src/ui/ExportCenterDialog.cpp
 )
 add_library(paper_ui STATIC ${UI_SOURCES})
 target_include_directories(paper_ui PUBLIC src/ui src/task)
@@ -442,6 +447,12 @@ if(BUILD_TESTING)
     target_include_directories(test_import_filters PRIVATE src/bibliography)
     target_link_libraries(test_import_filters PRIVATE paper_bib Qt6::Test Qt6::Core)
     add_test(NAME import_filters COMMAND test_import_filters)
+
+    qt_add_executable(test_lib_manager_gui tests/unit/test_lib_manager_gui.cpp)
+    target_include_directories(test_lib_manager_gui PRIVATE src src/ui src/bibliography)
+    target_link_libraries(test_lib_manager_gui PRIVATE paper_ui paper_bib
+        Qt6::Test Qt6::Widgets)
+    add_test(NAME lib_manager_gui COMMAND test_lib_manager_gui)
 
     qt_add_executable(test_delete_lifecycle tests/unit/test_delete_lifecycle.cpp)
     target_include_directories(test_delete_lifecycle PRIVATE src src/core src/editor)
