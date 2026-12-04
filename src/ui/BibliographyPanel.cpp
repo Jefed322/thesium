@@ -1114,17 +1114,21 @@ void BibliographyPanel::onSortByColumn() {
                                   ? QStringLiteral("升序") : QStringLiteral("降序")));
 }
 
-void BibliographyPanel::onCopyCiteKeys() {
+QStringList BibliographyPanel::selectedKeys() const {
     QStringList keys;
-    const QList<QListWidgetItem*> selected = m_resultList ? m_resultList->selectedItems() : QList<QListWidgetItem*>();
-    if (!selected.isEmpty()) {
-        for (QListWidgetItem* item : selected) {
-            const int row = m_resultList->row(item);
-            if (row >= 0 && row < m_items.size() && !m_items.at(row).key.isEmpty()) {
-                keys << m_items.at(row).key;
-            }
+    const QList<QListWidgetItem*> selected = m_resultList ? m_resultList->selectedItems()
+                                                         : QList<QListWidgetItem*>();
+    for (QListWidgetItem* item : selected) {
+        const int row = m_resultList->row(item);
+        if (row >= 0 && row < m_items.size() && !m_items.at(row).key.isEmpty()) {
+            keys << m_items.at(row).key;
         }
     }
+    return keys;
+}
+
+void BibliographyPanel::onCopyCiteKeys() {
+    QStringList keys = selectedKeys();
     if (keys.isEmpty()) {
         setStatus(QStringLiteral("请先选择要复制引用键的文献"));
         return;

@@ -53,6 +53,17 @@
 #include "WordRenderService.h"
 #include "LibreOfficeRenderService.h"
 #include "SubmissionPackager.h"
+#include "ImportCenterDialog.h"
+#include "ExportCenterDialog.h"
+#include "DuplicateDialog.h"
+#include "StyleManagerDialog.h"
+#include "SymbolPanel.h"
+#include "CommandWizardDialog.h"
+#include "KeymapDialog.h"
+#include "ImportFilter.h"
+#include "PdfTextIndex.h"
+#include "FullTextLocator.h"
+#include "EngineProfile.h"
 
 #include <QAction>
 #include <QCheckBox>
@@ -61,7 +72,9 @@
 #include <QSize>
 #include <QCloseEvent>
 #include <QCoreApplication>
+#include <QCursor>
 #include <QColor>
+#include <QDesktopServices>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDateTime>
@@ -86,6 +99,7 @@
 #include <QVBoxLayout>
 #include <QSettings>
 #include <QShortcut>
+#include <QUrl>
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QTabWidget>
@@ -258,6 +272,7 @@ void MainWindow::applyConfig() {
     m_tectonicPath = m_config.tectonicPath.isEmpty() ? resolveTectonicPath()
                                                      : m_config.tectonicPath;
     m_compileTimeoutMs = qMax(30, m_config.compileTimeoutSec) * 1000;
+    if (m_sourceEditor) m_sourceEditor->setLintEnabled(m_config.enableLint);
     m_libraryManager.setMode(m_config.libraryScope == paper::LibraryScopeMode::Global
                                  ? PaperStudio::Bib::LibraryManager::Mode::Global
                                  : PaperStudio::Bib::LibraryManager::Mode::Project);
@@ -785,6 +800,16 @@ void MainWindow::createActions() {
     QAction* submission = fileMenu->addAction(QStringLiteral("导出投稿包 (.zip)…"));
     submission->setObjectName(QStringLiteral("exportSubmissionPackage"));
     connect(submission, &QAction::triggered, this, &MainWindow::onExportSubmission);
+    fileMenu->addSeparator();
+    QAction* importCenter = fileMenu->addAction(QStringLiteral("导入题录中心…"));
+    importCenter->setObjectName(QStringLiteral("bibImportCenterAction"));
+    connect(importCenter, &QAction::triggered, this, &MainWindow::onImportCenter);
+    QAction* exportCenter = fileMenu->addAction(QStringLiteral("导出题录中心…"));
+    exportCenter->setObjectName(QStringLiteral("bibExportCenterAction"));
+    connect(exportCenter, &QAction::triggered, this, &MainWindow::onExportCenter);
+    QAction* importPdfFolder = fileMenu->addAction(QStringLiteral("从 PDF 文件夹导入…"));
+    importPdfFolder->setObjectName(QStringLiteral("bibImportPdfFolder"));
+    connect(importPdfFolder, &QAction::triggered, this, &MainWindow::onImportPdfFolder);
 
     QMenu* editMenu = menuBar()->addMenu(QStringLiteral("编辑"));
     QAction* undo = editMenu->addAction(QStringLiteral("撤销"));
@@ -796,11 +821,30 @@ void MainWindow::createActions() {
     editMenu->addSeparator();
     QAction* settings = editMenu->addAction(QStringLiteral("设置…"));
     connect(settings, &QAction::triggered, this, &MainWindow::onSettings);
+    editMenu->addSeparator();
+    QAction* symbolPanel = editMenu->addAction(QStringLiteral("符号面板"));
+    symbolPanel->setObjectName(QStringLiteral("openSymbolPanel"));
+    connect(symbolPanel, &QAction::triggered, this, &MainWindow::onSymbolPanel);
+    QAction* commandWizard = editMenu->addAction(QStringLiteral("命令向导…"));
+    commandWizard->setObjectName(QStringLiteral("openCommandWizard"));
+    connect(commandWizard, &QAction::triggered, this, &MainWindow::onCommandWizard);
+    QAction* keymap = editMenu->addAction(QStringLiteral("快捷键与宏…"));
+    keymap->setObjectName(QStringLiteral("openKeymap"));
+    connect(keymap, &QAction::triggered, this, &MainWindow::onKeymap);
 
     QMenu* bibMenu = menuBar()->addMenu(QStringLiteral("文献"));
     bibMenu->addAction(m_actBibliography);
     QAction* check = bibMenu->addAction(QStringLiteral("检查引用断链"));
     connect(check, &QAction::triggered, this, &MainWindow::onCheckLinksExplicit);
+    QAction* duplicates = bibMenu->addAction(QStringLiteral("查找重复文献…"));
+    duplicates->setObjectName(QStringLiteral("findDuplicateEntries"));
+    connect(duplicates, &QAction::triggered, this, &MainWindow::onFindDuplicates);
+    QAction* styleManager = bibMenu->addAction(QStringLiteral("样式管理…"));
+    styleManager->setObjectName(QStringLiteral("openStyleManager"));
+    connect(styleManager, &QAction::triggered, this, &MainWindow::onStyleManager);
+    QAction* fullText = bibMenu->addAction(QStringLiteral("查找开放全文…"));
+    fullText->setObjectName(QStringLiteral("findFullText"));
+    connect(fullText, &QAction::triggered, this, &MainWindow::onFullTextRequested);
 
     QMenu* compileMenu = menuBar()->addMenu(QStringLiteral("编译"));
     compileMenu->addAction(m_actCompile);
@@ -1153,7 +1197,23 @@ void MainWindow::createLayout() {
     m_sideTabs->setObjectName(QStringLiteral("sidePanelTabs"));
     m_sideTabs->addTab(m_bibPanel, QStringLiteral("文献"));
     m_sideTabs->addTab(m_pdfPreview, QStringLiteral("PDF 预览"));
+    m_symbolPanelHost = new QWidget(this);
+    m_symbolPanelHost->setObjectName(QStringLiteral("symbolPanelHost"));
+    auto* symbolHostLayout = new QVBoxLayout(m_symbolPanelHost);
+    auto* symbolPanel = new paper::SymbolPanel(m_symbolPanelHost);
+    symbolHostLayout->addWidget(symbolPanel);
+    connect(symbolPanel, &paper::SymbolPanel::symbolSelected, this, [this](const QString& latex) {
+        if (m_primarySourceEditor) {
+            m_primarySourceEditor->insertPlainText(latex);
+            m_primarySourceEditor->setFocus();
+        }
+    });
+    m_sideTabs->addTab(m_symbolPanelHost, QStringLiteral("符号"));
     m_sideTabs->setCurrentIndex(0);
+    connect(m_bibPanel, &paper::BibliographyPanel::styleManagerRequested,
+            this, &MainWindow::onStyleManager);
+    connect(m_bibPanel, &paper::BibliographyPanel::fullTextRequested,
+            this, &MainWindow::onFullTextRequested);
 
     m_sideDock = new QDockWidget(QStringLiteral("文献 / PDF 预览"), this);
     m_sideDock->setObjectName(QStringLiteral("sideDock"));
@@ -2744,6 +2804,139 @@ void MainWindow::onRefreshCitationFormat(const QString& styleId) {
                   .arg(cites.size()));
 }
 
+void MainWindow::onImportCenter() {
+    paper::ImportCenterDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const auto result = PaperStudio::Bib::ImportFilterRegistry::instance()
+                            .import(dialog.filePath(), dialog.filterId());
+    int added = 0;
+    for (const PaperStudio::Bib::BibEntry& entry : result.entries) {
+        if (m_library.add(entry).action == QStringLiteral("added")) ++added;
+    }
+    m_library.save();
+    m_bibPanel->refreshLocal();
+    onHealthCheck();
+    setStatus(QStringLiteral("题录导入完成：新增 %1 条").arg(added));
+}
+
+void MainWindow::onExportCenter() {
+    const QList<PaperStudio::Bib::BibEntry> entries = m_library.all();
+    paper::ExportCenterDialog dialog(entries, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const QString text = PaperStudio::Bib::ReferenceExporter::exportText(entries, dialog.format());
+    QFile file(dialog.filePath());
+    if (!file.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this, QStringLiteral("导出失败"), file.errorString());
+        return;
+    }
+    file.write(text.toUtf8());
+    file.close();
+    setStatus(QStringLiteral("已导出 %1 条题录").arg(entries.size()));
+}
+
+void MainWindow::onFindDuplicates() {
+    paper::DuplicateDialog dialog(m_library.all(), this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    int handled = 0;
+    for (const paper::DuplicateResolution& resolution : dialog.resolutions()) {
+        if (resolution.action == paper::DuplicateResolution::TrashSecond) {
+            if (m_library.remove(resolution.duplicateKey, true)) ++handled;
+        } else if (resolution.action == paper::DuplicateResolution::Merge) {
+            PaperStudio::Bib::BibEntry* preferred = m_library.get(resolution.preferredKey);
+            const PaperStudio::Bib::BibEntry* duplicate = m_library.get(resolution.duplicateKey);
+            if (preferred && duplicate) {
+                PaperStudio::Bib::BibEntry merged = *preferred;
+                if (merged.notes.isEmpty()) merged.notes = duplicate->notes;
+                m_library.update(resolution.preferredKey, merged);
+                m_library.remove(resolution.duplicateKey, true);
+                ++handled;
+            }
+        }
+    }
+    m_library.save();
+    m_bibPanel->refreshLocal();
+    setStatus(QStringLiteral("查重处理完成：%1 对").arg(handled));
+}
+
+void MainWindow::onStyleManager() {
+    paper::StyleManagerDialog dialog(this, m_config.stylesDir);
+    dialog.exec();
+}
+
+void MainWindow::onFullTextRequested() {
+    const QStringList keys = m_bibPanel ? m_bibPanel->selectedKeys() : QStringList{};
+    if (keys.isEmpty()) {
+        setStatus(QStringLiteral("请先选择一条文献，再查找开放全文"));
+        return;
+    }
+    const PaperStudio::Bib::BibEntry* entry = m_library.get(keys.first());
+    if (!entry) return;
+    PaperStudio::Bib::FullTextLocator locator(paper::AppConfig::defaultCachePath(),
+                                   m_config.cacheTtlHours * 3600);
+    const QList<PaperStudio::Bib::FullTextCandidate> candidates =
+        locator.find(*entry, m_config.enabledSources);
+    if (candidates.isEmpty()) {
+        QMessageBox::information(this, QStringLiteral("查找开放全文"),
+                                 QStringLiteral("未找到开放源 PDF 链接。请手动关联本地 PDF。"));
+        return;
+    }
+    QMenu menu(this);
+    for (const PaperStudio::Bib::FullTextCandidate& candidate : candidates) {
+        QAction* action = menu.addAction(candidate.source + QStringLiteral(" — ")
+                                         + candidate.url);
+        action->setData(candidate.url);
+        action->setToolTip(candidate.licenseNote);
+    }
+    QAction* chosen = menu.exec(QCursor::pos());
+    if (!chosen) return;
+    QDesktopServices::openUrl(QUrl(chosen->data().toString()));
+    setStatus(QStringLiteral("已在浏览器中打开开放源 PDF 链接；请手动关联本地文件"));
+}
+
+void MainWindow::onImportPdfFolder() {
+    const QString dir = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择包含 PDF 的文件夹"));
+    if (dir.isEmpty()) return;
+    const PaperStudio::Bib::PdfImportOutcome outcome =
+        PaperStudio::Bib::importPdfFolder(dir, true);
+    int added = 0;
+    for (const PaperStudio::Bib::BibEntry& entry : outcome.entries) {
+        if (m_library.add(entry).action == QStringLiteral("added")) ++added;
+    }
+    m_library.save();
+    m_bibPanel->refreshLocal();
+    setStatus(QStringLiteral("PDF 导入完成：新增 %1 条，待补全 %2 条")
+                  .arg(added).arg(outcome.unresolved.size()));
+}
+
+void MainWindow::onSymbolPanel() {
+    activateSideTab(m_symbolPanelHost);
+}
+
+void MainWindow::onCommandWizard() {
+    paper::CommandWizardDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    if (m_primarySourceEditor) {
+        m_primarySourceEditor->insertPlainText(dialog.generatedLatex());
+        m_primarySourceEditor->setFocus();
+        setStatus(QStringLiteral("已插入向导生成的 LaTeX 片段"));
+    }
+}
+
+void MainWindow::onKeymap() {
+    paper::KeymapDialog dialog(this);
+    dialog.exec();
+}
+
+void MainWindow::activateSideTab(QWidget* widget) {
+    if (!widget || !m_sideTabs) return;
+    const int index = m_sideTabs->indexOf(widget);
+    if (index < 0) return;
+    m_sideDock->show();
+    m_sideDock->raise();
+    m_sideTabs->setCurrentIndex(index);
+}
+
 void MainWindow::onSettings() {
     captureLayoutToConfig();
     paper::SettingsDialog dialog(m_config, this);
@@ -2882,17 +3075,24 @@ void MainWindow::onCompile() {
     if (!session.bibliographyFixes.isEmpty()) {
         prepNotes += QStringLiteral("；") + session.bibliographyFixes.join(QStringLiteral("；"));
     }
-    setStatus(QStringLiteral("正在编译（Tectonic）…%1").arg(prepNotes));
+    const QString engineProfile = m_config.engineProfile.isEmpty()
+                                      ? QStringLiteral("tectonic") : m_config.engineProfile;
+    const QString engineExecutable = engineProfile == QStringLiteral("tectonic")
+                                         ? m_tectonicPath
+                                         : (m_config.enginePath.isEmpty()
+                                                ? QStringLiteral("xelatex")
+                                                : m_config.enginePath);
+    setStatus(QStringLiteral("正在编译（%1）…%2")
+                  .arg(paper::EngineProfileResolver::resolve(engineProfile).name, prepNotes));
 
     auto* watcher = new QFutureWatcher<paper::CompileResult>(this);
     m_compileWatcher = watcher;
     connect(watcher, &QFutureWatcher<paper::CompileResult>::finished,
             this, &MainWindow::onCompileFinished);
-    const QString tectonic = m_tectonicPath;
     const int timeoutMs = m_compileTimeoutMs;
-    watcher->setFuture(QtConcurrent::run([tectonic, session, timeoutMs]() {
+    watcher->setFuture(QtConcurrent::run([engineProfile, engineExecutable, session, timeoutMs]() {
         paper::CompileService service;
-        service.setTectonicPath(tectonic);
+        service.setEngineProfile(engineProfile, engineExecutable);
         return service.compile(session.texPath, session.outDir, true, timeoutMs);
     }));
 }

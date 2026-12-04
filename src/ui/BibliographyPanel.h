@@ -52,6 +52,8 @@ public:
     void setCachePath(const QString& path) { m_cachePath = path; }
     /** 当前选中的引用格式 id（供全文引用显示同步使用）。 */
     QString currentStyleId() const;
+    /** 当前选中条目的 key，按表格行序返回（供全文查找/复制等复用）。 */
+    QStringList selectedKeys() const;
 
 Q_SIGNALS:
     void citationKeysRequested(const QStringList& keys);

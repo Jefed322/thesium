@@ -1,6 +1,6 @@
 param(
     [string]$RepoName = 'thesium',
-    [string]$Version = '6.0.0'
+    [string]$Version = '6.1.0'
 )
 
 $ErrorActionPreference = 'Stop'

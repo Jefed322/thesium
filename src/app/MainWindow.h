@@ -95,6 +95,15 @@ private slots:
     void onFixCitations();
     void onRefreshCitationFormat(const QString& styleId);
     void onSettings();
+    void onImportCenter();
+    void onExportCenter();
+    void onFindDuplicates();
+    void onStyleManager();
+    void onFullTextRequested();
+    void onImportPdfFolder();
+    void onSymbolPanel();
+    void onCommandWizard();
+    void onKeymap();
     void onVisualEditRequested(const QString& nodeId, QPoint globalPos);
     void onVisualInsertRequested(const QString& nodeId, QPoint globalPos);
     void onVisualNodeSelected(const QString& nodeId);
@@ -170,6 +179,7 @@ private:
     void updateErrorMarks();
     void setStatus(const QString& text);
     void applyConfig();
+    void activateSideTab(QWidget* widget);
     void applyLibraryScope();
     void applySyncConfig();
     void applyCollaborationConfig();
@@ -228,6 +238,7 @@ private:
     paper::VisualEditor* m_visualEditor = nullptr;
     paper::PaperPageWidget* m_paperPage = nullptr;
     paper::BibliographyPanel* m_bibPanel = nullptr;
+    QWidget* m_symbolPanelHost = nullptr;
     paper::PdfPreview* m_pdfPreview = nullptr;
     QDockWidget* m_sideDock = nullptr;
     QTabWidget* m_sideTabs = nullptr;

@@ -9,7 +9,7 @@ int main(int argc, char* argv[]) {
     paper::theme::apply(&app);
     QCoreApplication::setOrganizationName(QStringLiteral("PaperStudio"));
     QCoreApplication::setApplicationName(QStringLiteral("PaperStudio"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("6.0.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("6.1.0"));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/paperstudio-64.png")));
 
     MainWindow window;
