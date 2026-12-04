@@ -64,6 +64,10 @@ set(EDITOR_SOURCES
     src/editor/LatexFragmentObject.cpp
     src/editor/EditorCommands.cpp
     src/editor/FormatPainter.cpp
+    src/editor/FindReplaceHelper.cpp
+    src/editor/LatexCompleter.cpp
+    src/editor/CodeFolding.cpp
+    src/editor/LiveLinter.cpp
 )
 add_library(paper_editor STATIC ${EDITOR_SOURCES})
 target_include_directories(paper_editor PUBLIC src/editor src)
@@ -82,6 +86,8 @@ set(COMPILE_SOURCES
 add_library(paper_compile STATIC ${COMPILE_SOURCES})
 target_include_directories(paper_compile PUBLIC src/compile)
 target_link_libraries(paper_compile PUBLIC Qt6::Core Qt6::Concurrent)
+# 6.1: 编辑器实时诊断复用编译建议文案
+target_link_libraries(paper_editor PUBLIC paper_compile)
 
 set(PREVIEW_SOURCES
     src/preview/PdfPreview.cpp
@@ -467,6 +473,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_citation_format_v2 PRIVATE paper_ui paper_bib
         Qt6::Test Qt6::Widgets)
     add_test(NAME citation_format_v2 COMMAND test_citation_format_v2)
+
+    qt_add_executable(test_editor_ide_core tests/unit/test_editor_ide_core.cpp)
+    target_include_directories(test_editor_ide_core PRIVATE src src/core src/editor src/ui src/compile)
+    target_link_libraries(test_editor_ide_core PRIVATE paper_editor paper_ui
+        Qt6::Test Qt6::Widgets)
+    add_test(NAME editor_ide_core COMMAND test_editor_ide_core)
 
     qt_add_executable(test_delete_lifecycle tests/unit/test_delete_lifecycle.cpp)
     target_include_directories(test_delete_lifecycle PRIVATE src src/core src/editor)

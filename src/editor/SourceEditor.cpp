@@ -1,6 +1,10 @@
 #include "SourceEditor.h"
 #include "DocumentModel.h"
+#include "IncrementalParser.h"
+#include "LatexCompleter.h"
 #include "ui/Theme.h"
+#include <QAbstractItemView>
+#include <QCompleter>
 #include <QPainter>
 #include <QTextBlock>
 #include <QFontMetrics>
@@ -10,6 +14,7 @@
 #include <QEvent>
 #include <QColor>
 #include <QRegularExpression>
+#include <QStringListModel>
 #include <QTextOption>
 
 namespace paper {
@@ -18,9 +23,55 @@ namespace paper {
 LatexHighlighter::LatexHighlighter(QTextDocument* parent)
     : QSyntaxHighlighter(parent) {}
 
+void LatexHighlighter::setSemanticRanges(const QVector<SemanticRange>& ranges) {
+    m_ranges = ranges;
+    rehighlight();
+}
+
 void LatexHighlighter::highlightBlock(const QString& text) {
-    // 极简高亮骨架：命令、注释、数学、引用。
-    // S1 阶段将改为基于增量 AST 精准着色。
+    // AST 语义区间优先（标题、强调、数学、引用等），随后用正则补齐 token 级细节。
+    const int blockStart = currentBlock().position();
+    const int blockEnd = blockStart + text.size();
+    for (const SemanticRange& range : m_ranges) {
+        if (range.end <= blockStart || range.start >= blockEnd) continue;
+        const int from = qMax(range.start, blockStart) - blockStart;
+        const int to = qMin(range.end, blockEnd) - blockStart;
+        if (to <= from) continue;
+        QTextCharFormat semantic;
+        switch (range.type) {
+        case NodeType::Heading:
+            semantic.setForeground(QColor(theme::color::Accent));
+            semantic.setFontWeight(QFont::Bold);
+            break;
+        case NodeType::Emphasis:
+            semantic.setFontItalic(true);
+            break;
+        case NodeType::MathInline:
+        case NodeType::MathDisplay:
+            semantic.setForeground(QColor(QStringLiteral("#0F766E")));
+            break;
+        case NodeType::Cite:
+        case NodeType::Ref:
+        case NodeType::Label:
+            semantic.setForeground(QColor(theme::color::Cite));
+            semantic.setFontWeight(QFont::Bold);
+            break;
+        case NodeType::Comment:
+            semantic.setForeground(QColor(theme::color::TextMuted));
+            semantic.setFontItalic(true);
+            break;
+        case NodeType::Table:
+        case NodeType::Image:
+        case NodeType::Verbatim:
+            semantic.setBackground(QColor(theme::color::Surface2));
+            break;
+        default:
+            continue;
+        }
+        setFormat(from, to - from, semantic);
+    }
+
+    // 正则骨架兜底：命令、注释、数学、引用。
     // 语义色统一取 Design Token，与可视化视图、芯片保持一致
     QTextCharFormat cmd;
     cmd.setForeground(QColor(theme::color::Math));
@@ -68,6 +119,32 @@ void LatexHighlighter::highlightBlock(const QString& text) {
     }
 }
 
+namespace {
+
+void collectSemanticRanges(const AstNode::Ptr& node, QVector<SemanticRange>& out) {
+    if (!node) return;
+    switch (node->type) {
+    case NodeType::Heading:
+    case NodeType::Emphasis:
+    case NodeType::MathInline:
+    case NodeType::MathDisplay:
+    case NodeType::Cite:
+    case NodeType::Ref:
+    case NodeType::Label:
+    case NodeType::Comment:
+    case NodeType::Table:
+    case NodeType::Image:
+    case NodeType::Verbatim:
+        out.append({node->start, node->end, node->type});
+        break;
+    default:
+        break;
+    }
+    for (const AstNode::Ptr& child : node->children) collectSemanticRanges(child, out);
+}
+
+} // namespace
+
 // ---------------------------------------------------------------- 行号区
 class LineNumberArea : public QWidget {
 public:
@@ -94,7 +171,13 @@ SourceEditor::SourceEditor(QWidget* parent) : QPlainTextEdit(parent) {
     setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     setMouseTracking(true);
     viewport()->setMouseTracking(true);
-    new LatexHighlighter(document());
+    m_highlighter = new LatexHighlighter(document());
+
+    m_completionModel = new QStringListModel(this);
+    m_completer = new QCompleter(m_completionModel, this);
+    m_completer->setWidget(this);
+    m_completer->setCompletionMode(QCompleter::PopupCompletion);
+    m_completer->setCaseSensitivity(Qt::CaseInsensitive);
 
     connect(this, &QPlainTextEdit::blockCountChanged,
             this, [this]() { updateViewportMargins(); });
@@ -183,10 +266,40 @@ void SourceEditor::setSourceSilently(const QString& source) {
     cursor.setPosition(qMin(pos, source.size()));
     setTextCursor(cursor);
     m_updating = false;
+    refreshIdeHelpers();
+}
+
+void SourceEditor::setLintEnabled(bool enabled) {
+    m_lintEnabled = enabled;
+    refreshIdeHelpers();
+}
+
+QVector<SemanticRange> SourceEditor::semanticRanges() const {
+    return m_highlighter ? m_highlighter->semanticRanges() : QVector<SemanticRange>{};
+}
+
+void SourceEditor::refreshIdeHelpers() {
+    if (m_refreshingIde) return;
+    m_refreshingIde = true;
+    const QString source = toPlainText();
+    IncrementalParser parser;
+    const AstNode::Ptr ast = parser.parseFull(source);
+    QVector<SemanticRange> ranges;
+    collectSemanticRanges(ast, ranges);
+    m_highlighter->setSemanticRanges(ranges);
+    m_foldRanges = CodeFolding::ranges(source);
+    m_lintIssues = m_lintEnabled ? LiveLinter::lint(source) : QVector<LintIssue>{};
+    QSet<int> errorLines;
+    for (const LintIssue& issue : m_lintIssues) {
+        if (issue.error.kind == QStringLiteral("error")) errorLines.insert(issue.error.line);
+    }
+    setErrorLines(errorLines);
+    m_refreshingIde = false;
 }
 
 void SourceEditor::onTextChanged() {
-    if (m_updating) return;
+    if (m_updating || m_refreshingIde) return;
+    refreshIdeHelpers();
     emit sourceChanged(textCursor().position());
 }
 
@@ -197,6 +310,16 @@ void SourceEditor::keyPressEvent(QKeyEvent* e) {
         return;
     }
     QPlainTextEdit::keyPressEvent(e);
+    if (!e->text().isEmpty() || e->key() == Qt::Key_Backspace) {
+        const QVector<CompletionItem> items =
+            LatexCompleter::suggest(toPlainText(), textCursor().position());
+        if (!items.isEmpty()) {
+            QStringList labels;
+            for (const CompletionItem& item : items) labels << item.display;
+            m_completionModel->setStringList(labels);
+            if (!m_completer->popup()->isVisible()) m_completer->complete();
+        }
+    }
 }
 
 void SourceEditor::mouseMoveEvent(QMouseEvent* e) {
