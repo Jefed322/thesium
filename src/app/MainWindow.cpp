@@ -726,7 +726,7 @@ void MainWindow::createActions() {
     m_actCompile->setShortcut(QKeySequence(QStringLiteral("Ctrl+Return")));
     connect(m_actCompile, &QAction::triggered, this, &MainWindow::onCompile);
 
-    m_actBibliography = new QAction(QStringLiteral("文献面板"), this);
+    m_actBibliography = new QAction(QStringLiteral("文献"), this);
     m_actBibliography->setCheckable(true);
     m_actBibliography->setChecked(true);
 
@@ -779,7 +779,7 @@ void MainWindow::createActions() {
     QAction* importDocx = fileMenu->addAction(QStringLiteral("从 Word 导入 (.docx)…"));
     connect(importDocx, &QAction::triggered, this, &MainWindow::onImportDocx);
     fileMenu->addSeparator();
-    QAction* templateStyle = fileMenu->addAction(QStringLiteral("模板与样式…"));
+    QAction* templateStyle = fileMenu->addAction(QStringLiteral("模板库与样式…"));
     connect(templateStyle, &QAction::triggered, this, &MainWindow::onTemplateStyle);
     fileMenu->addSeparator();
     QAction* submission = fileMenu->addAction(QStringLiteral("导出投稿包 (.zip)…"));
@@ -1009,8 +1009,8 @@ void MainWindow::createActions() {
                                                QStringLiteral("pdfFitWidth"));
     connect(fitWidth, &QAction::triggered, this, [this]() { m_pdfPreview->fitWidth(); });
 
-    // 引用：文献面板 / 断链检查 / 节点编辑
-    QAction* bib = m_ribbonBar->addAction(3, QStringLiteral("文献"), QStringLiteral("文献面板"),
+    // 引用：文献 / 断链检查 / 节点编辑
+    QAction* bib = m_ribbonBar->addAction(3, QStringLiteral("文献"), QStringLiteral("文献"),
                                           QStringLiteral("refBibliography"));
     connect(bib, &QAction::triggered, this, [this]() {
         m_actBibliography->trigger();

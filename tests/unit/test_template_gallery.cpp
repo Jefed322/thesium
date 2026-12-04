@@ -1,12 +1,14 @@
 #include <QtTest>
 
 #include <QComboBox>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTextBrowser>
+#include <QTabWidget>
 
 #include "StyleManager.h"
 #include "TemplateLibrary.h"
@@ -21,6 +23,8 @@ class TestTemplateGallery : public QObject {
 private slots:
     void catalogContainsAllEntries();
     void galleryFiltersAndApplies();
+    void importedTemplateAppearsInLibrary();
+    void smartNewFromTemplateKeepsBodyStructure();
 };
 
 void TestTemplateGallery::catalogContainsAllEntries() {
@@ -98,6 +102,67 @@ void TestTemplateGallery::galleryFiltersAndApplies() {
     QCOMPARE(gallery->count(), 1);
     search->clear();
     QCOMPARE(gallery->count(), 33);
+}
+
+void TestTemplateGallery::importedTemplateAppearsInLibrary() {
+    QTemporaryDir dir;
+    TemplateLibrary library(dir.path());
+    const QString tex = QStringLiteral(
+        "%% name: 我的外部模板\n\\documentclass{ctexart}\n"
+        "\\begin{document}\n\\section{自定义}\n正文\n\\end{document}\n");
+    QFile file(dir.filePath(QStringLiteral("external.tex")));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Text));
+    file.write(tex.toUtf8());
+    file.close();
+
+    QString error;
+    QVERIFY(library.addUserTemplate(QStringLiteral("我的外部模板"), tex, &error));
+    QVERIFY(error.isEmpty());
+    bool found = false;
+    for (const TemplateRecord& record : library.templates()) {
+        if (record.id.startsWith(QStringLiteral("user:"))) found = true;
+    }
+    QVERIFY(found);
+
+    StyleManager styles(dir.filePath(QStringLiteral("styles.json")));
+    TemplateStyleDialog dialog(&library, &styles, QStringLiteral("\\documentclass{article}"));
+    dialog.show();
+    auto* importButton = dialog.findChild<QPushButton*>(QStringLiteral("importTemplate"));
+    QVERIFY(importButton != nullptr);
+    QCOMPARE(importButton->text(), QStringLiteral("导入模板…"));
+    auto* tabs = dialog.findChild<QTabWidget*>();
+    QVERIFY(tabs != nullptr);
+    QCOMPARE(tabs->tabText(0), QStringLiteral("模板库"));
+    QVERIFY(dialog.findChild<QPushButton*>(QStringLiteral("applyAndClose")) != nullptr);
+    auto* category = dialog.findChild<QComboBox*>(QStringLiteral("templateCategory"));
+    QVERIFY(category->findText(QStringLiteral("用户模板")) >= 0);
+}
+
+void TestTemplateGallery::smartNewFromTemplateKeepsBodyStructure() {
+    QTemporaryDir dir;
+    TemplateLibrary library(dir.path());
+    const TemplateRecord thesis = library.find(QStringLiteral("builtin-thesis-cn"));
+    QVERIFY(!thesis.id.isEmpty());
+
+    const QString current = QStringLiteral(
+        "\\documentclass{article}\n\\begin{document}\n"
+        "\\section{绪论}\n本文研究语义同步机制。\\cite{key2025}\n"
+        "\\section{研究方法}\n\\begin{table}[htbp]\n\\caption{实验数据}\n\\end{table}\n"
+        "\\section{结果与分析}\n准确率显著提升。\n"
+        "\\section{结论}\n总结如下。\n\\end{document}\n");
+
+    QString summary;
+    const QString result = TemplateLibrary::instantiateWithContent(
+        current, thesis, &summary);
+    QVERIFY2(result.contains(QStringLiteral("\\documentclass")), qPrintable(summary));
+    QVERIFY(result.contains(QStringLiteral("本文研究语义同步机制")));
+    QVERIFY(result.contains(QStringLiteral("\\cite{key2025}")));
+    QVERIFY(result.contains(QStringLiteral("\\caption{实验数据}")));
+    QVERIFY(result.contains(QStringLiteral("准确率显著提升")));
+    QVERIFY(result.contains(QStringLiteral("总结如下")));
+    QVERIFY(!result.contains(QStringLiteral("在这里概述研究背景")));
+    QVERIFY2(summary.contains(QStringLiteral("识别")), qPrintable(summary));
+    QVERIFY(summary.contains(QStringLiteral("匹配")));
 }
 
 QTEST_MAIN(TestTemplateGallery)

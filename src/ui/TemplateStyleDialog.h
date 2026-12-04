@@ -38,6 +38,8 @@ public:
 private slots:
     void onTemplateSelected();
     void onApplyTemplate();
+    void onImportTemplate();
+    void onNewFromTemplate();
     void onStyleSelected();
     void onApplyStyle();
     void onSaveStyle();
@@ -47,7 +49,6 @@ private:
     void refreshTemplateCategories();
     void refreshStyles();
     void onOpenTemplateSource();
-    void onNewFromTemplate();
     convert::TemplateRecord currentTemplate() const;
     QIcon templateThumbnail(const convert::TemplateRecord& record) const;
     convert::StyleProfile formProfile() const;
@@ -61,6 +62,7 @@ private:
     QLineEdit* m_templateSearch = nullptr;
     QComboBox* m_templateCategory = nullptr;
     QLabel* m_templateCount = nullptr;
+    QPushButton* m_importTemplate = nullptr;
     QLabel* m_templateImage = nullptr;
     QLabel* m_templateName = nullptr;
     QLabel* m_templateMeta = nullptr;

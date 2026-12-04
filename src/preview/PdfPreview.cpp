@@ -14,6 +14,7 @@
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QToolBar>
@@ -122,7 +123,6 @@ bool PdfPreview::loadPdf(const QString& path) {
     m_needsInitialScale = true;
     rebuildPages();
     resetToStart();
-    updateToolbar();
     return true;
 }
 
@@ -193,6 +193,11 @@ void PdfPreview::updateThumbnails() {
 void PdfPreview::applyScale() {
     const qreal scale = pageScale();
     for (PdfPageWidget* page : m_pages) page->setScale(scale);
+    if (m_pendingGotoPage > 0 || m_pendingResetToStart) {
+        // 缩放会改变页面高度；布局未定稿时不要用陈旧滚动位置覆盖用户的跳页意图。
+        if (isVisible()) QTimer::singleShot(0, this, [this]() { reconcileAfterLayout(); });
+        return;
+    }
     onScrollChanged();
 }
 
@@ -221,25 +226,48 @@ void PdfPreview::fitWidth() {
     updateToolbar();
 }
 
-void PdfPreview::gotoPage(int page) {
+void PdfPreview::gotoPage(int page) { navigateTo(page, true); }
+
+void PdfPreview::navigateTo(int page, bool remember) {
     const int n = pageCount();
     if (n <= 0) return;
+    // 用户主动跳页即取消“载入后回第一页”的待办，避免延迟定时器把人拽回去。
+    m_pendingResetToStart = false;
     m_currentPage = qBound(1, page, n);
+    if (remember) m_gotoRetries = 0;
+    m_pendingGotoPage = 0;
+    bool reached = true;
     if (m_currentPage - 1 < m_pages.size() && m_pages.at(m_currentPage - 1)) {
         PdfPageWidget* target = m_pages.at(m_currentPage - 1);
         const QPoint pos = target->mapTo(m_pagesHost, QPoint(0, 0));
+        const int desired = qMax(0, pos.y() - 12);
+        QScrollBar* bar = m_scroll->verticalScrollBar();
         m_updatingScroll = true;
-        m_scroll->verticalScrollBar()->setValue(qMax(0, pos.y() - 12));
+        bar->setValue(desired);
         m_updatingScroll = false;
+        // 布局未定稿时滚动条范围可能还是 0，setValue 会被钳住；下一帧必须重试。
+        // 首帧布局未完成时所有页 top 都是 0；此时 desired=0 是假命中，必须重试。
+        const bool layoutReady = (m_currentPage == 1) || pos.y() > 0;
+        reached = layoutReady && (bar->value() == desired);
+    }
+    if (!reached) {
+        m_pendingGotoPage = m_currentPage;
+        if (isVisible()) {
+            QTimer::singleShot(0, this, [this]() { reconcileAfterLayout(); });
+        }
     }
     updateToolbar();
+    updateThumbnailChecks();
     Q_EMIT currentPageChanged(m_currentPage);
 }
 
 void PdfPreview::nextPage() { gotoPage(m_currentPage + 1); }
 void PdfPreview::prevPage() { gotoPage(m_currentPage - 1); }
 
-void PdfPreview::resetToStart() {
+void PdfPreview::syncToStartNow() {
+    const bool changed = (m_currentPage != 1);
+    m_pendingGotoPage = 0;
+    m_gotoRetries = 0;
     m_currentPage = 1;
     if (m_scroll) {
         QScrollBar* bar = m_scroll->verticalScrollBar();
@@ -250,21 +278,41 @@ void PdfPreview::resetToStart() {
         m_updatingScroll = false;
     }
     updateToolbar();
-    Q_EMIT currentPageChanged(1);
+    updateThumbnailChecks();
+    if (changed) Q_EMIT currentPageChanged(1);
+}
 
-    // 工作面板刚显示、页面刚重建时，布局可能在本帧之后才稳定；
-    // 再复位一次，避免滚动条被保留在上一份PDF的位置而看不到第1页。
-    QTimer::singleShot(0, this, [this]() {
-        if (!m_scroll) return;
-        QScrollBar* bar = m_scroll->verticalScrollBar();
-        const QSignalBlocker block(bar);
-        m_updatingScroll = true;
-        bar->setValue(0);
-        bar->setSliderPosition(0);
-        m_updatingScroll = false;
-        m_currentPage = 1;
-        updateToolbar();
-    });
+void PdfPreview::resetToStart() {
+    // 标记“新载入尚未在第一页稳定下来”；真正生效放到布局稳定后。
+    m_pendingResetToStart = true;
+    m_pendingGotoPage = 0;
+    m_gotoRetries = 0;
+    syncToStartNow();
+    QTimer::singleShot(0, this, [this]() { reconcileAfterLayout(); });
+}
+
+void PdfPreview::reconcileAfterLayout() {
+    if (!isVisible() || !m_scroll) return;
+    if (m_pendingGotoPage > 0) {
+        // 载入后立即跳页：布局定稿后重新定位，绝不让首帧的陈旧几何覆盖用户意图。
+        if (m_gotoRetries >= 12) {  // 极端环境下放弃重试，至少保证标签与视图一致
+            m_pendingGotoPage = 0;
+            syncPageFromScroll();
+            return;
+        }
+        ++m_gotoRetries;
+        const int target = m_pendingGotoPage;
+        navigateTo(target, false);
+        return;
+    }
+    if (m_pendingResetToStart) {
+        // 新 PDF：强制回到第一页顶端，绝不允许“视图在第2页、标签写1/5”。
+        m_pendingResetToStart = false;
+        syncToStartNow();
+    } else {
+        // 重挂载/布局重排后：页码以真实滚动位置为准。
+        syncPageFromScroll();
+    }
 }
 
 void PdfPreview::updateToolbar() {
@@ -276,33 +324,45 @@ void PdfPreview::updateToolbar() {
     m_pageSpin->setValue(n > 0 ? m_currentPage : 1);
 }
 
-void PdfPreview::onScrollChanged() {
-    if (m_updatingScroll) return;  // 程序性跳页不得被滚动回调覆盖
-    if (pageCount() <= 0 || m_pages.isEmpty()) return;
-    // 以视口顶部所在页为准：跳页定位到某页顶端时，视口中心可能仍落在上一页，
-    // 用中心判定会把刚跳转到的页码错误改回上一页（截图中的 1/5 却显示第 2 页）。
-    const int topY = m_scroll->verticalScrollBar()->value();
-    int best = m_pages.size();
-    for (int i = 0; i < m_pages.size(); ++i) {
-        const QPoint pos = m_pages.at(i)->mapTo(m_pagesHost, QPoint(0, 0));
-        const int pageBottom = pos.y() + m_pages.at(i)->height();
-        if (pageBottom > topY) {
-            best = i + 1;
-            break;
-        }
-    }
-    if (best != m_currentPage) {
-        m_currentPage = best;
-        updateToolbar();
-        Q_EMIT currentPageChanged(m_currentPage);
-    }
-    // 缩略图当前页高亮
+void PdfPreview::updateThumbnailChecks() {
     for (int i = 0; i < m_thumbLayout->count(); ++i) {
         if (auto* btn = qobject_cast<QToolButton*>(m_thumbLayout->itemAt(i)->widget())) {
             const QSignalBlocker b(btn);
             btn->setChecked(btn->property("page").toInt() == m_currentPage);
         }
     }
+}
+
+int PdfPreview::pageAtViewportTop() const {
+    if (pageCount() <= 0 || m_pages.isEmpty() || !m_scroll) return 1;
+    const int topY = m_scroll->verticalScrollBar()->value();
+    for (int i = 0; i < m_pages.size(); ++i) {
+        const QPoint pos = m_pages.at(i)->mapTo(m_pagesHost, QPoint(0, 0));
+        const int pageBottom = pos.y() + m_pages.at(i)->height();
+        if (pageBottom > topY) return i + 1;
+    }
+    return m_pages.size();
+}
+
+void PdfPreview::syncPageFromScroll() {
+    if (pageCount() <= 0 || m_pages.isEmpty()) return;
+    const int best = pageAtViewportTop();
+    if (best != m_currentPage) {
+        m_currentPage = best;
+        updateToolbar();
+        Q_EMIT currentPageChanged(m_currentPage);
+    }
+    updateThumbnailChecks();
+}
+
+void PdfPreview::onScrollChanged() {
+    if (m_updatingScroll) return;  // 程序性跳页不得被滚动回调覆盖
+    // 用户一旦真正滚动，就取消“回到第一页”的待办。
+    if (m_scroll && m_scroll->verticalScrollBar()->value() > 0) {
+        m_pendingResetToStart = false;
+        m_pendingGotoPage = 0;
+    }
+    syncPageFromScroll();
 }
 
 void PdfPreview::onPageClicked(int page, QPointF point) {
@@ -322,6 +382,13 @@ void PdfPreview::wheelEvent(QWheelEvent* event) {
         return;
     }
     QWidget::wheelEvent(event);
+}
+
+void PdfPreview::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    // 面板从隐藏切到可见（含分屏重挂载）时布局才定稿；下一帧再校准一次，
+    // 防止“滚动条停留在上一份 PDF 的位置、页码却显示 1”。
+    QTimer::singleShot(0, this, [this]() { reconcileAfterLayout(); });
 }
 
 void PdfPreview::resizeEvent(QResizeEvent* event) {

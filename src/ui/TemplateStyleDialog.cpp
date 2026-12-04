@@ -4,6 +4,9 @@
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetrics>
 #include <QFormLayout>
 #include <QFrame>
@@ -102,7 +105,7 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
       m_templates(templates),
       m_styles(styles),
       m_resultSource(currentSource) {
-    setWindowTitle(QStringLiteral("模板与样式"));
+    setWindowTitle(QStringLiteral("模板库与样式"));
     resize(1120, 760);
 
     auto* root = new QVBoxLayout(this);
@@ -129,6 +132,10 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     filterRow->addWidget(new QLabel(QStringLiteral("分类"), templateTab));
     filterRow->addWidget(m_templateCategory);
     filterRow->addWidget(m_templateCount);
+    m_importTemplate = new QPushButton(QStringLiteral("导入模板…"), templateTab);
+    m_importTemplate->setObjectName(QStringLiteral("importTemplate"));
+    m_importTemplate->setToolTip(QStringLiteral("从外部 .tex 文件导入到模板库"));
+    filterRow->addWidget(m_importTemplate);
     templateRoot->addLayout(filterRow);
 
     auto* contentRow = new QHBoxLayout();
@@ -216,6 +223,8 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     m_applyTemplate->setObjectName(QStringLiteral("applyTemplate"));
     m_newFromTemplate = new QPushButton(QStringLiteral("从模板新建整篇"), detail);
     m_newFromTemplate->setObjectName(QStringLiteral("newFromTemplate"));
+    m_newFromTemplate->setToolTip(
+        QStringLiteral("识别当前正文结构，按所选模板匹配替换并保留原有内容"));
     m_newFromTemplate->setStyleSheet(QStringLiteral(
         "QPushButton{background:#2563EB;color:#FFFFFF;border:none;border-radius:6px;padding:8px 16px;font-weight:600;}"
         "QPushButton:hover{background:#1D4ED8;}"));
@@ -235,7 +244,7 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     templateNote->setOpenExternalLinks(true);
     templateNote->setStyleSheet(QStringLiteral("color:#64748B;font-size:11px;"));
     templateRoot->addWidget(templateNote);
-    tabs->addTab(templateTab, QStringLiteral("模板画廊"));
+    tabs->addTab(templateTab, QStringLiteral("模板库"));
 
     // 样式页
     auto* styleTab = new QWidget(tabs);
@@ -291,17 +300,24 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     root->addWidget(m_status);
 
     auto* buttons = new QDialogButtonBox(this);
-    auto* closeButton = buttons->addButton(QStringLiteral("关闭"), QDialogButtonBox::RejectRole);
-    closeButton->setMinimumWidth(88);
+    auto* cancelButton = buttons->addButton(QStringLiteral("取消"), QDialogButtonBox::RejectRole);
+    auto* applyButton = buttons->addButton(QStringLiteral("应用并关闭"), QDialogButtonBox::AcceptRole);
+    applyButton->setObjectName(QStringLiteral("applyAndClose"));
+    applyButton->setMinimumWidth(108);
+    cancelButton->setMinimumWidth(72);
     root->addWidget(buttons);
 
-    connect(closeButton, &QPushButton::clicked, this, &QDialog::reject);
+    // 之前只有 RejectRole 的“关闭”，主窗口因此永远收不到 Accepted，套用结果不会提交。
+    connect(cancelButton, &QPushButton::clicked, this, &QDialog::reject);
+    connect(applyButton, &QPushButton::clicked, this, &QDialog::accept);
     connect(m_templateList, &QListWidget::currentRowChanged,
             this, &TemplateStyleDialog::onTemplateSelected);
     connect(m_styleCombo, qOverload<int>(&QComboBox::currentIndexChanged),
             this, &TemplateStyleDialog::onStyleSelected);
     connect(m_applyTemplate, &QPushButton::clicked,
             this, &TemplateStyleDialog::onApplyTemplate);
+    connect(m_importTemplate, &QPushButton::clicked,
+            this, &TemplateStyleDialog::onImportTemplate);
     connect(m_newFromTemplate, &QPushButton::clicked,
             this, &TemplateStyleDialog::onNewFromTemplate);
     connect(m_templateSearch, &QLineEdit::textChanged,
@@ -375,7 +391,7 @@ void TemplateStyleDialog::refreshTemplates() {
         }
     }
     if (m_templateCount) {
-        m_templateCount->setText(QStringLiteral("%1 个模板").arg(count));
+        m_templateCount->setText(QStringLiteral("模板库：%1 个").arg(count));
     }
     if (count == 0) {
         m_templateName->setText(QStringLiteral("没有匹配的模板"));
@@ -385,10 +401,11 @@ void TemplateStyleDialog::refreshTemplates() {
         m_templatePreview->clear();
         m_templateImage->setPixmap(placeholderImage(convert::TemplateRecord(),
                                                      QSize(430, 280)));
-        m_applyTemplate->setEnabled(false);
-        m_newFromTemplate->setEnabled(false);
-        return;
-    }
+    m_applyTemplate->setEnabled(false);
+    m_newFromTemplate->setEnabled(false);
+    if (m_status) m_status->setText(QStringLiteral("模板库中没有匹配项，可导入外部模板后再试"));
+    return;
+}
     int target = 0;
     for (int row = 0; row < m_templateList->count(); ++row) {
         if (m_templateList->item(row)->data(Qt::UserRole).toString() == keepId) {
@@ -457,20 +474,73 @@ void TemplateStyleDialog::onApplyTemplate() {
                       + QStringLiteral("（正文保留，关闭后提交到撤销栈）"));
 }
 
+void TemplateStyleDialog::onImportTemplate() {
+    if (!m_templates) return;
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("导入外部模板到模板库"), QString(),
+        QStringLiteral("LaTeX 模板 (*.tex);;所有文件 (*.*)"));
+    if (path.isEmpty()) return;
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, QStringLiteral("导入模板失败"), file.errorString());
+        return;
+    }
+    const QString content = QString::fromUtf8(file.readAll());
+    file.close();
+    if (content.trimmed().isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("导入模板失败"),
+                             QStringLiteral("该 .tex 文件为空"));
+        return;
+    }
+
+    QString name = QFileInfo(path).completeBaseName();
+    for (const QString& line : content.split('\n')) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.startsWith(QStringLiteral("% name:"))) {
+            name = trimmed.mid(7).trimmed();
+            break;
+        }
+    }
+    QString error;
+    if (!m_templates->addUserTemplate(name, content, &error)) {
+        QMessageBox::warning(this, QStringLiteral("导入模板失败"), error);
+        return;
+    }
+
+    refreshTemplateCategories();
+    m_templateCategory->setCurrentIndex(0);
+    m_templateSearch->clear();
+    refreshTemplates();
+    for (int row = 0; row < m_templateList->count(); ++row) {
+        const QString id = m_templateList->item(row)->data(Qt::UserRole).toString();
+        if (id.startsWith(QStringLiteral("user:")) && m_templates->find(id).name == name) {
+            m_templateList->setCurrentRow(row);
+            break;
+        }
+    }
+    m_status->setText(QStringLiteral("已导入模板「%1」到模板库").arg(name));
+}
+
 void TemplateStyleDialog::onNewFromTemplate() {
     const convert::TemplateRecord record = currentTemplate();
     if (record.id.isEmpty()) return;
     const auto answer = QMessageBox::question(
         this, QStringLiteral("从模板新建整篇"),
-        QStringLiteral("将用「%1」的完整起始稿替换当前整篇文档。\n\n"
-                       "该操作会进入撤销栈，但当前正文不会自动保留。是否继续？")
+        QStringLiteral("将按「%1」的模板结构重排当前文档：\n\n"
+                       "• 自动识别已有章节并匹配到模板对应位置；\n"
+                       "• 正文、表格、图片与引用原样保留，未匹配章节追加到文末；\n"
+                       "• 结果进入撤销栈，可随时撤销。\n\n是否继续？")
             .arg(record.name),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
     if (answer != QMessageBox::Yes) return;
-    m_resultSource = convert::TemplateLibrary::instantiate(record);
+
+    QString summary;
+    m_resultSource = convert::TemplateLibrary::instantiateWithContent(
+        m_resultSource, record, &summary);
     m_changed = true;
-    m_status->setText(QStringLiteral("已载入完整起始稿：") + record.name
-                      + QStringLiteral("（关闭后提交到撤销栈）"));
+    m_status->setText(QStringLiteral("已按模板「%1」重排整篇：%2（点击应用并关闭提交）")
+                          .arg(record.name, summary));
 }
 
 void TemplateStyleDialog::refreshStyles() {

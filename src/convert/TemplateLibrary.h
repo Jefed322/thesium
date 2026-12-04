@@ -48,6 +48,15 @@ public:
     /** 返回模板的完整起始稿（用于“从模板新建”）。 */
     static QString instantiate(const TemplateRecord& templateRecord);
 
+    /**
+     * 智能整篇套用：识别 current 的章节标题与正文，按模板结构匹配替换；
+     * 未匹配的章节原文追加，表格/图片/引用原样保留。
+     * summary 返回“识别 N 个标题、匹配 M 处”等可读结果。
+     */
+    static QString instantiateWithContent(const QString& current,
+                                          const TemplateRecord& templateRecord,
+                                          QString* summary = nullptr);
+
 private:
     void loadUserTemplates();
     static QVector<TemplateRecord> builtinTemplates();

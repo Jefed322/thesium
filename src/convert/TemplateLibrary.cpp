@@ -676,5 +676,196 @@ QString TemplateLibrary::instantiate(const TemplateRecord& templateRecord) {
     return templateRecord.content;
 }
 
+namespace {
+
+struct HeadingBlock {
+    QString command;
+    QString title;
+    int start = 0;      // 命令起点
+    int bodyStart = 0;  // 标题右花括号之后
+    int end = 0;        // 下一个标题之前（含）
+};
+
+QVector<HeadingBlock> parseHeadings(const QString& text) {
+    QVector<HeadingBlock> blocks;
+    QRegularExpression re(
+        QStringLiteral("\\\\(chapter|section|subsection|subsubsection|paragraph)\\*?"
+                       "\\{((?:[^{}]|\\{[^{}]*\\})*)\\}"));
+    auto it = re.globalMatch(text);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        HeadingBlock b;
+        b.command = m.captured(1);
+        b.title = m.captured(2);
+        b.start = m.capturedStart();
+        b.bodyStart = m.capturedEnd();
+        blocks.append(b);
+    }
+    for (int i = 0; i < blocks.size(); ++i) {
+        blocks[i].end = (i + 1 < blocks.size()) ? blocks[i + 1].start : text.size();
+    }
+    return blocks;
+}
+
+QString normalizeHeading(QString title) {
+    title.remove(QRegularExpression(
+        QStringLiteral("\\\\[A-Za-z]+\\*?\\{((?:[^{}]|\\{[^{}]*\\})*)\\}")));
+    title.replace(QStringLiteral("&"), QString());
+    title.remove(QRegularExpression(
+        QStringLiteral("[\\s\\\\{}~,.:;，。、：；（）()【】\\[\\]《》\"'“”‘’—\\-]+")));
+    return title.toLower();
+}
+
+const QVector<QStringList>& headingAliases() {
+    static const QVector<QStringList> groups = {
+        {QStringLiteral("绪论"), QStringLiteral("引言"), QStringLiteral("研究背景"),
+         QStringLiteral("研究背景与意义"), QStringLiteral("背景与目标"),
+         QStringLiteral("introduction"), QStringLiteral("background")},
+        {QStringLiteral("文献综述"), QStringLiteral("国内外研究进展"),
+         QStringLiteral("国内外研究现状"), QStringLiteral("相关研究"),
+         QStringLiteral("literaturereview"), QStringLiteral("relatedwork")},
+        {QStringLiteral("研究方法"), QStringLiteral("材料与方法"), QStringLiteral("方法"),
+         QStringLiteral("研究方案与技术路线"), QStringLiteral("method"),
+         QStringLiteral("methods")},
+        {QStringLiteral("结果与分析"), QStringLiteral("主要结果"), QStringLiteral("结果"),
+         QStringLiteral("results")},
+        {QStringLiteral("讨论"), QStringLiteral("综合讨论"), QStringLiteral("discussion")},
+        {QStringLiteral("结论"), QStringLiteral("结论与展望"), QStringLiteral("结论与建议"),
+         QStringLiteral("conclusion")},
+        {QStringLiteral("参考文献"), QStringLiteral("reference"), QStringLiteral("references")},
+        {QStringLiteral("摘要"), QStringLiteral("abstract")},
+        {QStringLiteral("致谢"), QStringLiteral("acknowledgement"),
+         QStringLiteral("acknowledgements")}
+    };
+    return groups;
+}
+
+bool headingsMatch(const QString& a, const QString& b) {
+    const QString na = normalizeHeading(a);
+    const QString nb = normalizeHeading(b);
+    if (na.isEmpty() || nb.isEmpty()) return false;
+    if (na == nb) return true;
+    for (const QStringList& group : headingAliases()) {
+        bool inA = false, inB = false;
+        for (const QString& alias : group) {
+            const QString n = normalizeHeading(alias);
+            if (!inA && (na == n || (n.size() >= 3 && na.contains(n)))) inA = true;
+            if (!inB && (nb == n || (n.size() >= 3 && nb.contains(n)))) inB = true;
+        }
+        if (inA && inB) return true;
+    }
+    return false;
+}
+
+QString trimmedBlock(const QString& text, int from, int to) {
+    return text.mid(from, to - from).trimmed();
+}
+
+} // namespace
+
+QString TemplateLibrary::instantiateWithContent(const QString& current,
+                                                const TemplateRecord& templateRecord,
+                                                QString* summary) {
+    const QString fallback = instantiate(templateRecord);
+    if (templateRecord.content.isEmpty()) return current;
+
+    const QString begin = QStringLiteral("\\begin{document}");
+    const QString end = QStringLiteral("\\end{document}");
+    const int curBegin = current.indexOf(begin);
+    const int curEnd = current.indexOf(end);
+    if (curBegin < 0 || curEnd < curBegin) {
+        if (summary) *summary = QStringLiteral("当前文档无正文环境，已载入完整起始稿");
+        return fallback;
+    }
+    const int tplBegin = fallback.indexOf(begin);
+    const int tplEnd = fallback.indexOf(end);
+    if (tplBegin < 0 || tplEnd < tplBegin) {
+        if (summary) *summary = QStringLiteral("模板无正文环境，已载入完整起始稿");
+        return fallback;
+    }
+
+    const QString currentBody = current.mid(curBegin + begin.size(),
+                                            curEnd - (curBegin + begin.size()));
+    const QString templateBody = fallback.mid(tplBegin + begin.size(),
+                                              tplEnd - (tplBegin + begin.size()));
+    const QVector<HeadingBlock> currentHeadings = parseHeadings(currentBody);
+    const QVector<HeadingBlock> templateHeadings = parseHeadings(templateBody);
+    if (currentHeadings.isEmpty() || templateHeadings.isEmpty()) {
+        const QString result = apply(current, templateRecord);
+        if (summary) {
+            *summary = currentHeadings.isEmpty()
+                ? QStringLiteral("未识别到章节标题，已保留正文并套用模板导言区")
+                : QStringLiteral("模板无可匹配章节，已保留正文并套用模板导言区");
+        }
+        return result;
+    }
+
+    // 摘要：用当前正文中的摘要替换模板示例摘要。
+    QString bodyOut = templateBody.left(templateHeadings.first().start);
+    const QString absBeginToken = QStringLiteral("\\begin{abstract}");
+    const QString absEndToken = QStringLiteral("\\end{abstract}");
+    const int curAbs = currentBody.indexOf(absBeginToken);
+    const int curAbsEnd = curAbs >= 0 ? currentBody.indexOf(absEndToken, curAbs) : -1;
+    const int tplAbs = bodyOut.indexOf(absBeginToken);
+    const int tplAbsEnd = tplAbs >= 0 ? bodyOut.indexOf(absEndToken, tplAbs) : -1;
+    if (curAbs >= 0 && curAbsEnd > curAbs && tplAbs >= 0 && tplAbsEnd > tplAbs) {
+        bodyOut.replace(tplAbs + absBeginToken.size(),
+                        tplAbsEnd - (tplAbs + absBeginToken.size()),
+                        currentBody.mid(curAbs + absBeginToken.size(),
+                                        curAbsEnd - (curAbs + absBeginToken.size())));
+    }
+
+    QVector<bool> currentUsed(currentHeadings.size(), false);
+    int matched = 0;
+    int cursor = templateHeadings.first().start;
+    for (const HeadingBlock& tb : templateHeadings) {
+        bodyOut += templateBody.mid(cursor, tb.bodyStart - cursor);
+        int best = -1;
+        for (int i = 0; i < currentHeadings.size(); ++i) {
+            if (currentUsed.at(i)) continue;
+            if (headingsMatch(currentHeadings.at(i).title, tb.title)) { best = i; break; }
+        }
+        if (best >= 0) {
+            ++matched;
+            const HeadingBlock& cb = currentHeadings.at(best);
+            const QString content = trimmedBlock(currentBody, cb.bodyStart, cb.end);
+            if (!content.isEmpty()) bodyOut += content + QStringLiteral("\n");
+            for (int i = 0; i < currentHeadings.size(); ++i) {
+                if (currentHeadings.at(i).start >= cb.start
+                    && currentHeadings.at(i).start < cb.end) currentUsed[i] = true;
+            }
+        } else {
+            bodyOut += templateBody.mid(tb.bodyStart, tb.end - tb.bodyStart);
+        }
+        cursor = tb.end;
+    }
+    bodyOut += templateBody.mid(cursor);
+
+    // 未匹配章节按原文追加；参考文献命令若模板已有则不重复追加。
+    const bool tplHasBib = templateBody.contains(QStringLiteral("\\bibliography{"))
+        || templateBody.contains(QStringLiteral("\\begin{thebibliography}"));
+    QString extras;
+    for (int i = 0; i < currentHeadings.size(); ++i) {
+        if (currentUsed.at(i)) continue;
+        const HeadingBlock& cb = currentHeadings.at(i);
+        const bool isBib = headingsMatch(cb.title, QStringLiteral("参考文献"));
+        if (isBib && tplHasBib) continue;
+        extras += trimmedBlock(currentBody, cb.start, cb.end) + QStringLiteral("\n\n");
+    }
+    if (!extras.isEmpty()) {
+        const QString endToken = QStringLiteral("\\end{document}");
+        const int pos = bodyOut.lastIndexOf(endToken);
+        if (pos >= 0) bodyOut.insert(pos, extras);
+        else bodyOut += extras;
+    }
+
+    if (summary) {
+        *summary = QStringLiteral("识别 %1 个标题，匹配 %2 处，保留 %3 个原文章节")
+            .arg(currentHeadings.size()).arg(matched)
+            .arg(currentHeadings.size() - matched);
+    }
+    return fallback.left(tplBegin + begin.size()) + bodyOut + end + QStringLiteral("\n");
+}
+
 } // namespace convert
 } // namespace paper

@@ -8,7 +8,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -17,6 +19,9 @@
 #include <QLineEdit>
 #include <QSettings>
 #include <QPushButton>
+#include <QSplitter>
+#include <QTextBrowser>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -37,6 +42,21 @@ QString authorsLabel(const QStringList& authors) {
     if (authors.isEmpty()) return QStringLiteral("佚名");
     if (authors.size() == 1) return authors.first();
     return authors.first() + QStringLiteral(" 等");
+}
+
+QString detailRow(const QString& label, const QString& value) {
+    if (value.trimmed().isEmpty()) return QString();
+    const QString cell = value.startsWith(QStringLiteral("<a "))
+        ? value : value.toHtmlEscaped();
+    return QStringLiteral("<tr><td style='color:#64748B;padding:2px 8px 2px 0;white-space:nowrap;'>%1</td>"
+                          "<td style='color:#0F172A;padding:2px 0;'>%2</td></tr>")
+        .arg(label.toHtmlEscaped(), cell);
+}
+
+QString detailLinkHtml(const QString& url, const QString& text) {
+    if (url.isEmpty()) return QString();
+    return QStringLiteral("<a href=\"%1\">%2</a>")
+        .arg(url.toHtmlEscaped(), text.toHtmlEscaped());
 }
 
 } // namespace
@@ -118,9 +138,36 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
     actionRow->addWidget(fixButton);
     root->addLayout(actionRow);
 
-    m_resultList = new QListWidget(this);
+    // EndNote 风格：上方结果列表、下方详情卡片，单击条目即时刷新详情。
+    auto* split = new QSplitter(Qt::Vertical, this);
+    split->setObjectName(QStringLiteral("bibDetailSplitter"));
+    m_resultList = new QListWidget(split);
+    m_resultList->setObjectName(QStringLiteral("bibResultList"));
     m_resultList->setSelectionMode(QAbstractItemView::SingleSelection);
-    root->addWidget(m_resultList, 1);
+    m_detailView = new QTextBrowser(split);
+    m_detailView->setObjectName(QStringLiteral("bibDetailView"));
+    m_detailView->setOpenExternalLinks(true);
+    m_detailView->setStyleSheet(QStringLiteral(
+        "QTextBrowser{background:#FFFFFF;border:1px solid #E2E8F0;border-radius:6px;padding:6px;}"));
+    split->addWidget(m_resultList);
+    split->addWidget(m_detailView);
+    split->setStretchFactor(0, 4);
+    split->setStretchFactor(1, 5);
+    root->addWidget(split, 1);
+
+    auto* detailActions = new QHBoxLayout;
+    m_copyBibtexButton = new QPushButton(QStringLiteral("复制 BibTeX"), this);
+    m_copyBibtexButton->setObjectName(QStringLiteral("copyBibtex"));
+    m_openLinkButton = new QPushButton(QStringLiteral("打开链接"), this);
+    m_openLinkButton->setObjectName(QStringLiteral("openBibResource"));
+    detailActions->addWidget(m_copyBibtexButton);
+    detailActions->addWidget(m_openLinkButton);
+    detailActions->addStretch(1);
+    root->addLayout(detailActions);
+    connect(m_copyBibtexButton, &QPushButton::clicked,
+            this, &BibliographyPanel::onCopyBibtex);
+    connect(m_openLinkButton, &QPushButton::clicked,
+            this, &BibliographyPanel::onOpenLinkedResource);
 
     m_formatPreview = new QLabel(this);
     m_formatPreview->setObjectName(QStringLiteral("citationFormatPreview"));
@@ -168,6 +215,8 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
             this, &BibliographyPanel::updateButtons);
     connect(m_resultList, &QListWidget::currentRowChanged,
             this, &BibliographyPanel::updateFormatPreview);
+    connect(m_resultList, &QListWidget::currentRowChanged,
+            this, &BibliographyPanel::updateDetail);
     connect(m_styleCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &BibliographyPanel::onStyleChanged);
     connect(m_copyFormattedButton, &QPushButton::clicked,
@@ -179,6 +228,7 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
                        QStringLiteral("openalex"), QStringLiteral("pubmed")});
     updateButtons();
     updateFormatPreview();
+    updateDetail();
 }
 
 BibliographyPanel::~BibliographyPanel() {
@@ -247,6 +297,7 @@ void BibliographyPanel::fillItems(const QVector<ItemData>& items, const QString&
     }
     setStatus(summary);
     updateButtons();
+    updateDetail();
 }
 
 void BibliographyPanel::refreshLocal() {
@@ -266,6 +317,13 @@ void BibliographyPanel::updateButtons() {
     const bool hasSelection = m_resultList && m_resultList->currentRow() >= 0;
     m_insertButton->setEnabled(hasSelection);
     m_addButton->setEnabled(hasSelection);
+    if (m_copyBibtexButton) m_copyBibtexButton->setEnabled(hasSelection);
+    if (m_openLinkButton) {
+        const QString link = detailLink();
+        m_openLinkButton->setEnabled(!link.isEmpty());
+        m_openLinkButton->setText(link.startsWith(QStringLiteral("file:"))
+            ? QStringLiteral("打开 PDF") : QStringLiteral("打开链接"));
+    }
 }
 
 QString BibliographyPanel::currentStyleId() const {
@@ -293,10 +351,125 @@ void BibliographyPanel::updateFormatPreview() {
     }
 }
 
+QString BibliographyPanel::detailLink() const {
+    bool ok = false;
+    QString error;
+    const PaperStudio::Bib::BibEntry entry = entryForCurrentItem(&ok, &error);
+    if (!ok) return QString();
+    if (!entry.pdfPath.isEmpty() && QFileInfo::exists(entry.pdfPath)) {
+        return QUrl::fromLocalFile(entry.pdfPath).toString();
+    }
+    const QString doi = entry.doi();
+    if (!doi.isEmpty()) return QStringLiteral("https://doi.org/") + doi;
+    const QString url = entry.get(QStringLiteral("url"));
+    return url;
+}
+
+void BibliographyPanel::updateDetail() {
+    if (!m_detailView) return;
+    const int row = m_resultList ? m_resultList->currentRow() : -1;
+    if (row < 0) {
+        m_detailView->setText(QStringLiteral(
+            "<div style='color:#64748B;font-size:11px;'>"
+            "单击上方任意一条文献，在此查看题名、作者、出处、摘要、DOI 等详细信息。"
+            "双击条目可直接插入引用。</div>"));
+        updateButtons();
+        return;
+    }
+
+    bool ok = false;
+    QString error;
+    const PaperStudio::Bib::BibEntry entry = entryForCurrentItem(&ok, &error);
+    if (!ok) {
+        m_detailView->setText(error.toHtmlEscaped());
+        updateButtons();
+        return;
+    }
+
+    const QString title = entry.title().isEmpty()
+        ? QStringLiteral("（无题名）") : entry.title();
+    const QString authors = entry.authors().join(QStringLiteral("、"));
+    const QString journal = entry.get(QStringLiteral("journal"));
+    const QString booktitle = entry.get(QStringLiteral("booktitle"));
+    const QString source = !journal.isEmpty() ? journal : booktitle;
+    QString volume = entry.get(QStringLiteral("volume"));
+    const QString number = entry.get(QStringLiteral("number"));
+    if (!number.isEmpty()) volume += QStringLiteral("(") + number + QStringLiteral(")");
+    const QString pages = entry.get(QStringLiteral("pages"));
+    const QString abstract = entry.get(QStringLiteral("abstract"));
+
+    QString rows;
+    rows += detailRow(QStringLiteral("作者"), authors);
+    rows += detailRow(QStringLiteral("年份"), entry.year());
+    rows += detailRow(QStringLiteral("类型"), entry.type);
+    rows += detailRow(QStringLiteral("出处"), source);
+    rows += detailRow(QStringLiteral("卷期"), volume);
+    rows += detailRow(QStringLiteral("页码"), pages);
+    rows += detailRow(QStringLiteral("出版社"), entry.get(QStringLiteral("publisher")));
+    rows += detailRow(QStringLiteral("引用键"), entry.key);
+    const QString doi = entry.doi();
+    if (!doi.isEmpty()) {
+        rows += detailRow(QStringLiteral("DOI"),
+                          detailLinkHtml(QStringLiteral("https://doi.org/") + doi, doi));
+    }
+    const QString url = entry.get(QStringLiteral("url"));
+    if (!url.isEmpty()) rows += detailRow(QStringLiteral("链接"), detailLinkHtml(url, url));
+    rows += detailRow(QStringLiteral("关键词"), entry.get(QStringLiteral("keywords")));
+    rows += detailRow(QStringLiteral("标签"), entry.tags.join(QStringLiteral("、")));
+    rows += detailRow(QStringLiteral("PDF"), entry.pdfPath);
+    for (auto it = entry.extra.constBegin(); it != entry.extra.constEnd(); ++it) {
+        rows += detailRow(it.key(), it.value());
+    }
+
+    const QString formatted = PaperStudio::Bib::CitationFormatter::format(
+        entry, currentStyleId(), row + 1);
+    QString html = QStringLiteral(
+        "<div style='font-size:11px;line-height:1.5;'>"
+        "<div style='font-size:13px;font-weight:700;color:#0F172A;margin-bottom:4px;'>%1</div>"
+        "<table style='width:100%;border-collapse:collapse;'>%2</table>")
+        .arg(title.toHtmlEscaped(), rows);
+    if (!abstract.isEmpty()) {
+        html += QStringLiteral("<div style='margin-top:6px;color:#475569;'><b>摘要</b><br>%1</div>")
+            .arg(abstract.toHtmlEscaped());
+    }
+    html += QStringLiteral("<div style='margin-top:6px;padding:5px;background:#F8FAFC;"
+                           "border-radius:4px;color:#334155;'><b>%3</b><br>%4</div>")
+        .arg(PaperStudio::Bib::CitationFormatter::styleName(currentStyleId()).toHtmlEscaped(),
+             formatted.toHtmlEscaped());
+    html += QStringLiteral("<pre style='margin-top:6px;font-size:9px;color:#64748B;"
+                           "white-space:pre-wrap;'>%5</pre></div>")
+        .arg(entry.toBib().toHtmlEscaped());
+    m_detailView->setHtml(html);
+    updateButtons();
+}
+
+void BibliographyPanel::onCopyBibtex() {
+    bool ok = false;
+    QString error;
+    const PaperStudio::Bib::BibEntry entry = entryForCurrentItem(&ok, &error);
+    if (!ok) {
+        setStatus(error.isEmpty() ? QStringLiteral("请先选择一条文献") : error);
+        return;
+    }
+    QApplication::clipboard()->setText(entry.toBib());
+    setStatus(QStringLiteral("已复制 BibTeX：") + entry.key);
+}
+
+void BibliographyPanel::onOpenLinkedResource() {
+    const QString link = detailLink();
+    if (link.isEmpty()) {
+        setStatus(QStringLiteral("该条目没有可打开的 PDF 或链接"));
+        return;
+    }
+    QDesktopServices::openUrl(QUrl(link));
+    setStatus(QStringLiteral("已打开关联资源"));
+}
+
 void BibliographyPanel::onStyleChanged() {
     QSettings settings;
     settings.setValue(QStringLiteral("citation/styleId"), currentStyleId());
     updateFormatPreview();
+    updateDetail();
 }
 
 void BibliographyPanel::onCopyFormatted() {

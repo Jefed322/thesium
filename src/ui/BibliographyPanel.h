@@ -13,6 +13,8 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
+class QSplitter;
+class QTextBrowser;
 
 namespace paper {
 
@@ -66,6 +68,9 @@ private Q_SLOTS:
     void onImportBbt();
     void onImportZotero();
     void updateButtons();
+    void updateDetail();
+    void onCopyBibtex();
+    void onOpenLinkedResource();
 
 private:
     enum class ItemKind { Local, Online };
@@ -90,6 +95,7 @@ private:
 
     void fillItems(const QVector<ItemData>& items, const QString& summary);
     void updateFormatPreview();
+    QString detailLink() const;
 
     PaperStudio::Bib::LocalLibrary* m_library = nullptr;
     QString m_cachePath;
@@ -98,6 +104,9 @@ private:
     QLineEdit* m_searchEdit = nullptr;
     QComboBox* m_sourceCombo = nullptr;
     QListWidget* m_resultList = nullptr;
+    QTextBrowser* m_detailView = nullptr;
+    QPushButton* m_copyBibtexButton = nullptr;
+    QPushButton* m_openLinkButton = nullptr;
     QLabel* m_statusLabel = nullptr;
     QLabel* m_healthLabel = nullptr;
     QLabel* m_formatPreview = nullptr;

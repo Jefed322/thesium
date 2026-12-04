@@ -401,6 +401,18 @@ if(BUILD_TESTING)
         Qt6::Test Qt6::Widgets Qt6::Pdf)
     add_test(NAME pdf_continuous_gui COMMAND test_pdf_continuous_gui)
 
+    qt_add_executable(test_preview_page_check tests/unit/test_preview_page_check.cpp)
+    target_include_directories(test_preview_page_check PRIVATE src src/preview src/ui)
+    target_link_libraries(test_preview_page_check PRIVATE paper_preview
+        Qt6::Test Qt6::Widgets Qt6::Pdf)
+    add_test(NAME preview_page_check COMMAND test_preview_page_check)
+
+    qt_add_executable(test_bib_detail_gui tests/unit/test_bib_detail_gui.cpp)
+    target_include_directories(test_bib_detail_gui PRIVATE src src/ui src/bibliography)
+    target_link_libraries(test_bib_detail_gui PRIVATE paper_ui paper_bib
+        Qt6::Test Qt6::Widgets)
+    add_test(NAME bib_detail_gui COMMAND test_bib_detail_gui)
+
     qt_add_executable(test_delete_lifecycle tests/unit/test_delete_lifecycle.cpp)
     target_include_directories(test_delete_lifecycle PRIVATE src src/core src/editor)
     target_link_libraries(test_delete_lifecycle PRIVATE paper_core paper_editor
