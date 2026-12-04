@@ -1,5 +1,7 @@
 #include "CompileSession.h"
 
+#include "UnicodeMathNormalizer.h"
+
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -165,6 +167,57 @@ bool mirrorSourceResources(const QString& sourceDir, const QString& workDir,
     return true;
 }
 
+/** 收集全文引用键，用于判断模板占位参考文献能否安全移除。 */
+QStringList citedKeys(const QString& source) {
+    static const QRegularExpression re(
+        QStringLiteral("\\\\(?:cite|citep|citet|citeauthor|citeyear)\\s*\\{([^}]*)\\}"));
+    QStringList keys;
+    for (const QRegularExpressionMatch& m : re.globalMatch(source)) {
+        for (const QString& key : m.captured(1).split(QLatin1Char(','))) {
+            const QString trimmed = key.trimmed();
+            if (!trimmed.isEmpty() && !keys.contains(trimmed)) keys.append(trimmed);
+        }
+    }
+    return keys;
+}
+
+/**
+ * 模板自带的 thebibliography 只有 ref1/ref2 占位项，和用户文献库里的 \cite{key}
+ * 冲突时 PDF 会显示 [?]。若文献库确实给出了被引用条目，就移除占位块；
+ * 用等长空行替换，保持源码行号与 SyncTeX 定位不变。
+ */
+QString removePlaceholderBibliography(const QString& source, const QString& bibText,
+                                      QStringList* fixes) {
+    if (bibText.trimmed().isEmpty()) return source;
+    const QStringList keys = citedKeys(source);
+    if (keys.isEmpty()) return source;
+
+    static const QRegularExpression re(
+        QStringLiteral("\\\\begin\\s*\\{\\s*thebibliography\\s*\\}[\\s\\S]*?"
+                       "\\\\end\\s*\\{\\s*thebibliography\\s*\\}[ \\t]*\\n?"));
+    const QRegularExpressionMatch m = re.match(source);
+    if (!m.hasMatch()) return source;
+
+    const QString block = m.captured();
+    const bool placeholder = block.contains(QStringLiteral("\\bibitem{ref1"))
+                          || block.contains(QStringLiteral("\\bibitem{ref2"));
+    bool usable = false;
+    for (const QString& key : keys) {
+        if (bibText.contains(QStringLiteral("{") + key + QStringLiteral(","))
+            || bibText.contains(QStringLiteral("{") + key + QStringLiteral("}"))) {
+            usable = true;
+            break;
+        }
+    }
+    if (!placeholder || !usable) return source;
+
+    const QString blank(block.count(QLatin1Char('\n')), QLatin1Char('\n'));
+    QString result = source;
+    result.replace(m.capturedStart(), block.size(), blank);
+    if (fixes) fixes->append(QStringLiteral("已移除模板占位参考文献列表，改用文献库生成"));
+    return result;
+}
+
 } // namespace
 
 CompileSessionResult prepareCompile(const QString& source,
@@ -225,6 +278,11 @@ CompileSessionResult prepareCompile(const QString& source,
             else fullText += QStringLiteral("\n\\bibliography{references}\n");
         }
     }
+
+    fullText = removePlaceholderBibliography(fullText, bibText, &result.bibliographyFixes);
+    const UnicodeMathNormalizer::Result normalized = UnicodeMathNormalizer::normalize(fullText);
+    fullText = normalized.text;
+    result.normalizedSymbols = normalized.symbols;
 
     result.texPath = dir.absoluteFilePath(QStringLiteral("main.tex"));
     result.bibPath = dir.absoluteFilePath(QStringLiteral("references.bib"));

@@ -73,6 +73,8 @@ target_link_libraries(paper_editor PUBLIC paper_core Qt6::Widgets)
 set(COMPILE_SOURCES
     src/compile/CompileService.cpp
     src/compile/CompileIssueAdvisor.cpp
+    src/compile/CompileSymbolMap.cpp
+    src/compile/UnicodeMathNormalizer.cpp
     src/compile/CompileSession.cpp
     src/compile/SyncTexParser.cpp
     src/compile/CompileCache.cpp
@@ -99,6 +101,7 @@ set(BIB_SOURCES
     src/bibliography/ZoteroConnector.cpp
     src/bibliography/CitationService.cpp
     src/bibliography/CitationFormatter.cpp
+    src/bibliography/CitationMetadataCompleter.cpp
     src/bibliography/SeedLibrary.cpp
     src/bibliography/online/SearchAdapter.cpp
     src/bibliography/online/OnlineAdapters.cpp
@@ -414,6 +417,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_compile_issue_advice PRIVATE paper_compile paper_shell
         Qt6::Test Qt6::Widgets)
     add_test(NAME compile_issue_advice COMMAND test_compile_issue_advice)
+
+    qt_add_executable(test_compile_completion tests/unit/test_compile_completion.cpp)
+    target_include_directories(test_compile_completion PRIVATE src src/compile)
+    target_link_libraries(test_compile_completion PRIVATE paper_compile Qt6::Test)
+    add_test(NAME compile_completion COMMAND test_compile_completion)
 
     qt_add_executable(test_bib_detail_gui tests/unit/test_bib_detail_gui.cpp)
     target_include_directories(test_bib_detail_gui PRIVATE src src/ui src/bibliography)

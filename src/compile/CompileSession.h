@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 namespace paper {
 
@@ -15,6 +16,8 @@ struct CompileSessionResult {
     QString outDir;
     int lineOffset = 0;
     QString error;
+    QStringList normalizedSymbols;   // 编译期自动转换的 Unicode 符号（U+XXXX）
+    QStringList bibliographyFixes;   // 自动修复的参考文献配置说明
 };
 
 /**

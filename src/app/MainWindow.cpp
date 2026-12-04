@@ -2875,7 +2875,14 @@ void MainWindow::onCompile() {
     }
     m_lineOffset = session.lineOffset;
     m_actCompile->setEnabled(false);
-    setStatus(QStringLiteral("正在编译（Tectonic）…"));
+    QString prepNotes;
+    if (!session.normalizedSymbols.isEmpty()) {
+        prepNotes += QStringLiteral("；已自动转换 %1 处特殊符号").arg(session.normalizedSymbols.size());
+    }
+    if (!session.bibliographyFixes.isEmpty()) {
+        prepNotes += QStringLiteral("；") + session.bibliographyFixes.join(QStringLiteral("；"));
+    }
+    setStatus(QStringLiteral("正在编译（Tectonic）…%1").arg(prepNotes));
 
     auto* watcher = new QFutureWatcher<paper::CompileResult>(this);
     m_compileWatcher = watcher;

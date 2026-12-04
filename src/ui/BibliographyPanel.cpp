@@ -2,6 +2,7 @@
 
 #include "CitationFormatter.h"
 #include "CitationKeyGenerator.h"
+#include "CitationMetadataCompleter.h"
 #include "ZoteroConnector.h"
 #include "OnlineAdapters.h"
 
@@ -59,6 +60,20 @@ QString detailLinkHtml(const QString& url, const QString& text) {
         .arg(url.toHtmlEscaped(), text.toHtmlEscaped());
 }
 
+void applyEntryToRecord(PaperStudio::Bib::NormalizedRecord* record,
+                        const PaperStudio::Bib::BibEntry& entry) {
+    if (!record) return;
+    record->title = entry.title();
+    record->authors = entry.authors();
+    record->year = entry.year();
+    record->venue = !entry.get(QStringLiteral("journal")).isEmpty()
+        ? entry.get(QStringLiteral("journal")) : entry.get(QStringLiteral("booktitle"));
+    record->doi = entry.doi();
+    record->url = entry.get(QStringLiteral("url"));
+    record->abstractText = entry.get(QStringLiteral("abstract"));
+    if (!entry.type.isEmpty()) record->type = entry.type;
+}
+
 } // namespace
 
 BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
@@ -107,8 +122,11 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
     root->addLayout(styleRow);
 
     connect(m_applyFormatButton, &QPushButton::clicked, this, [this]() {
+        refreshListTexts();
+        updateFormatPreview();
+        updateDetail();
         Q_EMIT citationFormatRefreshRequested(currentStyleId());
-        setStatus(QStringLiteral("已应用 %1 引用格式到全文")
+        setStatus(QStringLiteral("已应用 %1 引用格式到全文与文献列表")
                       .arg(PaperStudio::Bib::CitationFormatter::styleName(currentStyleId())));
     });
 
@@ -131,11 +149,18 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
     fixButton->setObjectName(QStringLiteral("secondaryButton"));
     connect(fixButton, &QPushButton::clicked,
             this, &BibliographyPanel::fixCitationsRequested);
+    m_completeButton = new QPushButton(QStringLiteral("补全信息"), this);
+    m_completeButton->setObjectName(QStringLiteral("completeBibMetadata"));
+    m_completeButton->setToolTip(
+        QStringLiteral("按 DOI / 标题匹配本地库与在线来源，补全缺失的题名、作者、年份、出处等字段"));
+    connect(m_completeButton, &QPushButton::clicked,
+            this, &BibliographyPanel::onCompleteMetadata);
 
     auto* actionRow = new QHBoxLayout;
     actionRow->addWidget(searchButton);
     actionRow->addWidget(checkButton);
     actionRow->addWidget(fixButton);
+    actionRow->addWidget(m_completeButton);
     root->addLayout(actionRow);
 
     // EndNote 风格：上方结果列表、下方详情卡片，单击条目即时刷新详情。
@@ -232,6 +257,11 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
 }
 
 BibliographyPanel::~BibliographyPanel() {
+    if (m_metadataWatcher) {
+        m_metadataWatcher->cancel();
+        m_metadataWatcher->waitForFinished();
+        delete m_metadataWatcher;
+    }
     if (m_searchWatcher) {
         m_searchWatcher->cancel();
         m_searchWatcher->waitForFinished();
@@ -277,27 +307,36 @@ void BibliographyPanel::setCacheTtlHours(int hours) {
 }
 
 void BibliographyPanel::fillItems(const QVector<ItemData>& items, const QString& summary) {
-    m_items.clear();
-    m_resultList->clear();
-    for (const ItemData& item : items) {
-        QString text;
-        if (item.kind == ItemKind::Local) {
-            const PaperStudio::Bib::BibEntry* e = m_library->get(item.key);
-            if (!e) continue;
-            text = QStringLiteral("[本地 %1] %2 — %3 (%4)")
-                       .arg(item.key, oneLine(e->title()),
-                            authorsLabel(e->authors()), e->year());
-        } else {
-            text = QStringLiteral("[%1] %2 — %3 (%4)")
-                       .arg(item.record.source, oneLine(item.record.title),
-                            authorsLabel(item.record.authors), item.record.year);
-        }
-        m_items << item;
-        m_resultList->addItem(text);
-    }
+    m_items = items;
+    refreshListTexts();
     setStatus(summary);
     updateButtons();
     updateDetail();
+}
+
+void BibliographyPanel::refreshListTexts() {
+    if (!m_resultList) return;
+    const int selected = m_resultList->currentRow();
+    m_resultList->clear();
+    for (int i = 0; i < m_items.size(); ++i) {
+        const ItemData& item = m_items.at(i);
+        QString error;
+        const PaperStudio::Bib::BibEntry entry = entryFromItem(item, &error);
+        if (!error.isEmpty()) {
+            m_resultList->addItem(error);
+            continue;
+        }
+        const QString formatted = PaperStudio::Bib::CitationFormatter::format(
+            entry, currentStyleId(), i + 1);
+        const QString prefix = item.kind == ItemKind::Local
+            ? QStringLiteral("[本地 %1] ").arg(item.key)
+            : QStringLiteral("[%1·在线] ").arg(item.record.source);
+        m_resultList->addItem(prefix + oneLine(formatted, 118));
+    }
+    if (selected >= 0 && selected < m_resultList->count()) {
+        m_resultList->setCurrentRow(selected);
+    }
+    updateFormatPreview();
 }
 
 void BibliographyPanel::refreshLocal() {
@@ -317,6 +356,7 @@ void BibliographyPanel::updateButtons() {
     const bool hasSelection = m_resultList && m_resultList->currentRow() >= 0;
     m_insertButton->setEnabled(hasSelection);
     m_addButton->setEnabled(hasSelection);
+    if (m_completeButton) m_completeButton->setEnabled(hasSelection && !m_metadataWatcher);
     if (m_copyBibtexButton) m_copyBibtexButton->setEnabled(hasSelection);
     if (m_openLinkButton) {
         const QString link = detailLink();
@@ -468,8 +508,122 @@ void BibliographyPanel::onOpenLinkedResource() {
 void BibliographyPanel::onStyleChanged() {
     QSettings settings;
     settings.setValue(QStringLiteral("citation/styleId"), currentStyleId());
-    updateFormatPreview();
+    refreshListTexts();
     updateDetail();
+}
+
+void BibliographyPanel::onCompleteMetadata() {
+    if (m_metadataWatcher) {
+        setStatus(QStringLiteral("文献信息补全仍在进行…"));
+        return;
+    }
+    bool ok = false;
+    QString error;
+    const PaperStudio::Bib::BibEntry entry = entryForCurrentItem(&ok, &error);
+    if (!ok) {
+        setStatus(error.isEmpty() ? QStringLiteral("请先选择一条文献") : error);
+        return;
+    }
+    const QString query = !entry.doi().isEmpty() ? entry.doi() : entry.title();
+    if (query.trimmed().isEmpty()) {
+        setStatus(QStringLiteral("该条目缺少题名和 DOI，无法自动补全"));
+        return;
+    }
+    m_metadataTargetKey = entry.key;
+    m_metadataTargetRow = m_resultList ? m_resultList->currentRow() : -1;
+
+    auto* watcher = new QFutureWatcher<MetadataOutcome>(this);
+    m_metadataWatcher = watcher;
+    connect(watcher, &QFutureWatcher<MetadataOutcome>::finished,
+            this, &BibliographyPanel::onMetadataFinished);
+    const QStringList sources = m_enabledSources;
+    const QString cachePath = m_cachePath;
+    const int ttlHours = m_cacheTtlHours;
+    setStatus(QStringLiteral("正在补全文献信息：") + oneLine(query, 30));
+    watcher->setFuture(QtConcurrent::run([query, sources, cachePath, ttlHours]() {
+        MetadataOutcome outcome;
+        if (sources.isEmpty()) return outcome;
+        QList<PaperStudio::Bib::SearchAdapter*> adapters;
+        for (const QString& source : sources) {
+            if (source == QStringLiteral("crossref")) adapters << new PaperStudio::Bib::CrossrefAdapter;
+            else if (source == QStringLiteral("arxiv")) adapters << new PaperStudio::Bib::ArxivAdapter;
+            else if (source == QStringLiteral("openalex")) adapters << new PaperStudio::Bib::OpenAlexAdapter;
+            else if (source == QStringLiteral("pubmed")) adapters << new PaperStudio::Bib::PubmedAdapter;
+        }
+        PaperStudio::Bib::AggregatedSearch aggregated(adapters, cachePath, ttlHours * 3600, 3);
+        try {
+            outcome.records = aggregated.search(query, sources).records;
+        } catch (const QString& err) {
+            outcome.fatal = err;
+        } catch (...) {
+            outcome.fatal = QStringLiteral("未知检索错误");
+        }
+        qDeleteAll(adapters);
+        return outcome;
+    }));
+    updateButtons();
+}
+
+void BibliographyPanel::onMetadataFinished() {
+    auto* watcher = static_cast<QFutureWatcher<MetadataOutcome>*>(sender());
+    if (!watcher) return;
+    const MetadataOutcome outcome = watcher->result();
+    watcher->deleteLater();
+    if (m_metadataWatcher == watcher) m_metadataWatcher = nullptr;
+
+    const int row = m_metadataTargetRow;
+    if (row < 0 || row >= m_items.size()) {
+        setStatus(QStringLiteral("补全目标已变化，请重新选择条目"));
+        updateButtons();
+        return;
+    }
+    const ItemData item = m_items.at(row);
+    QList<PaperStudio::Bib::BibEntry> localEntries =
+        m_library ? m_library->all() : QList<PaperStudio::Bib::BibEntry>();
+
+    int filled = 0;
+    if (item.kind == ItemKind::Local && m_library) {
+        PaperStudio::Bib::BibEntry* stored = m_library->get(m_metadataTargetKey);
+        if (!stored) {
+            setStatus(QStringLiteral("该条目已从本地库移除，请刷新"));
+            updateButtons();
+            return;
+        }
+        const PaperStudio::Bib::BibEntry completed =
+            PaperStudio::Bib::CitationMetadataCompleter::complete(
+                *stored, localEntries, outcome.records, &filled);
+        if (filled > 0) {
+            stored->fields = completed.fields;
+            m_library->save();
+            emit libraryChanged();
+            refreshLocal();
+            for (int i = 0; i < m_items.size(); ++i) {
+                if (m_items.at(i).key == m_metadataTargetKey) {
+                    m_resultList->setCurrentRow(i);
+                    break;
+                }
+            }
+        }
+    } else {
+        QString error;
+        const PaperStudio::Bib::BibEntry current = entryFromItem(item, &error);
+        const PaperStudio::Bib::BibEntry completed =
+            PaperStudio::Bib::CitationMetadataCompleter::complete(
+                current, localEntries, outcome.records, &filled);
+        if (filled > 0) {
+            applyEntryToRecord(&m_items[row].record, completed);
+            refreshListTexts();
+            updateDetail();
+        }
+    }
+
+    QString status = filled > 0
+        ? QStringLiteral("已为「%1」补全 %2 个字段，列表与引用格式已同步")
+              .arg(m_metadataTargetKey, QString::number(filled))
+        : QStringLiteral("未发现可补全字段；可先在线检索同名文献后重试");
+    if (!outcome.fatal.isEmpty()) status += QStringLiteral("；在线补全失败：") + outcome.fatal;
+    setStatus(status);
+    updateButtons();
 }
 
 void BibliographyPanel::onCopyFormatted() {
@@ -583,22 +737,14 @@ void BibliographyPanel::onSearchFinished() {
     fillItems(items, summary);
 }
 
-PaperStudio::Bib::BibEntry BibliographyPanel::entryForCurrentItem(bool* ok, QString* error) const {
-    const int row = m_resultList ? m_resultList->currentRow() : -1;
-    if (row < 0 || row >= m_items.size()) {
-        if (ok) *ok = false;
-        if (error) *error = QStringLiteral("请先选择一条文献");
-        return {};
-    }
-    const ItemData& item = m_items.at(row);
+PaperStudio::Bib::BibEntry BibliographyPanel::entryFromItem(const ItemData& item,
+                                                            QString* error) const {
     if (item.kind == ItemKind::Local) {
-        const PaperStudio::Bib::BibEntry* e = m_library->get(item.key);
+        const PaperStudio::Bib::BibEntry* e = m_library ? m_library->get(item.key) : nullptr;
         if (!e) {
-            if (ok) *ok = false;
             if (error) *error = QStringLiteral("条目已从本地库移除，请刷新");
             return {};
         }
-        if (ok) *ok = true;
         return *e;
     }
 
@@ -608,8 +754,23 @@ PaperStudio::Bib::BibEntry BibliographyPanel::entryForCurrentItem(bool* ok, QStr
                                             : generated;
     e.key = key;
     e.fields.insert(QStringLiteral("key"), key);
-    if (ok) *ok = true;
     return e;
+}
+
+PaperStudio::Bib::BibEntry BibliographyPanel::entryForCurrentItem(bool* ok, QString* error) const {
+    const int row = m_resultList ? m_resultList->currentRow() : -1;
+    if (row < 0 || row >= m_items.size()) {
+        if (ok) *ok = false;
+        if (error) *error = QStringLiteral("请先选择一条文献");
+        return {};
+    }
+    PaperStudio::Bib::BibEntry entry = entryFromItem(m_items.at(row), error);
+    const bool found = error == nullptr || error->isEmpty();
+    if (ok) *ok = found;
+    if (!found && error && error->isEmpty()) {
+        *error = QStringLiteral("条目已从本地库移除，请刷新");
+    }
+    return entry;
 }
 
 QString BibliographyPanel::addCurrentToLibrary(bool* ok, QString* error) {

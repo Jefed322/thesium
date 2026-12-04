@@ -65,6 +65,9 @@ private Q_SLOTS:
     void onAddToLibrary();
     void onCopyFormatted();
     void onStyleChanged();
+    void onCompleteMetadata();
+    void onMetadataFinished();
+    void refreshListTexts();
     void onImportBbt();
     void onImportZotero();
     void updateButtons();
@@ -86,6 +89,14 @@ private:
         QMap<QString, QString> errors;
         QString fatal;
     };
+
+    struct MetadataOutcome {
+        QList<PaperStudio::Bib::NormalizedRecord> records;
+        QString fatal;
+    };
+
+    /** 任意列表项 → BibEntry（在线项会生成 key，不入库）。 */
+    PaperStudio::Bib::BibEntry entryFromItem(const ItemData& item, QString* error) const;
 
     /** 当前选中项 → BibEntry（在线项会生成 key，不入库）。 */
     PaperStudio::Bib::BibEntry entryForCurrentItem(bool* ok, QString* error) const;
@@ -115,8 +126,12 @@ private:
     QPushButton* m_copyFormattedButton = nullptr;
     QPushButton* m_applyFormatButton = nullptr;
     QPushButton* m_addButton = nullptr;
+    QPushButton* m_completeButton = nullptr;
     QVector<ItemData> m_items;
     QFutureWatcher<SearchOutcome>* m_searchWatcher = nullptr;
+    QFutureWatcher<MetadataOutcome>* m_metadataWatcher = nullptr;
+    QString m_metadataTargetKey;
+    int m_metadataTargetRow = -1;
 };
 
 } // namespace paper
