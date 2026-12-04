@@ -77,6 +77,11 @@ QList<NormalizedRecord> ArxivAdapter::search(const QString& query, int page, int
                 const QString id = reader.readElementText();
                 r.url = id;
                 r.sourceId = id.section(QChar('/'), -1);
+                // v6.1.0: arXiv 开放 PDF 直链
+                if (id.contains(QStringLiteral("/abs/"))) {
+                    r.pdfUrl = QStringLiteral("https://arxiv.org/pdf/")
+                        + id.section(QStringLiteral("/abs/"), -1) + QStringLiteral(".pdf");
+                }
             } else if (tag == QStringLiteral("author")) {
                 while (!reader.atEnd()) {
                     reader.readNext();

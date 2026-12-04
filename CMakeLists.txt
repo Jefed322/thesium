@@ -110,6 +110,8 @@ set(BIB_SOURCES
     src/bibliography/DuplicateFinder.cpp
     src/bibliography/ImportFilter.cpp
     src/bibliography/ReferenceExporter.cpp
+    src/bibliography/PdfTextIndex.cpp
+    src/bibliography/FullTextLocator.cpp
     src/bibliography/csl/CslJsonMapper.cpp
     src/bibliography/csl/CslStyleRepository.cpp
     src/bibliography/csl/CslBblGenerator.cpp
@@ -453,6 +455,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_lib_manager_gui PRIVATE paper_ui paper_bib
         Qt6::Test Qt6::Widgets)
     add_test(NAME lib_manager_gui COMMAND test_lib_manager_gui)
+
+    qt_add_executable(test_pdf_fulltext tests/unit/test_pdf_fulltext.cpp)
+    target_include_directories(test_pdf_fulltext PRIVATE src/bibliography src/bibliography/online)
+    target_link_libraries(test_pdf_fulltext PRIVATE paper_bib Qt6::Test Qt6::Network)
+    add_test(NAME pdf_fulltext COMMAND test_pdf_fulltext)
 
     qt_add_executable(test_delete_lifecycle tests/unit/test_delete_lifecycle.cpp)
     target_include_directories(test_delete_lifecycle PRIVATE src src/core src/editor)

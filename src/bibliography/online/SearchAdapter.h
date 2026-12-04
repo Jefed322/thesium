@@ -20,6 +20,7 @@ struct NormalizedRecord {
     QString venue;
     QString doi;
     QString url;
+    QString pdfUrl;          // v6.1.0: 开放源返回的 PDF 直链（可能为空）
     QString abstractText;
     QString type = QStringLiteral("article");
 

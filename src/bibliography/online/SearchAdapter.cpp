@@ -38,6 +38,7 @@ BibEntry NormalizedRecord::toBibEntry(const QString& key) const {
     if (!year.isEmpty()) e.fields.insert(QStringLiteral("year"), year);
     if (!doi.isEmpty()) e.fields.insert(QStringLiteral("doi"), doi);
     if (!url.isEmpty()) e.fields.insert(QStringLiteral("url"), url);
+    if (!pdfUrl.isEmpty()) e.fields.insert(QStringLiteral("pdfurl"), pdfUrl);
     if (!venue.isEmpty()) {
         e.fields.insert(type == QStringLiteral("article") ? QStringLiteral("journal")
                                                           : QStringLiteral("booktitle"), venue);
@@ -58,6 +59,7 @@ QJsonObject NormalizedRecord::toJson() const {
     obj.insert(QStringLiteral("venue"), venue);
     obj.insert(QStringLiteral("doi"), doi);
     obj.insert(QStringLiteral("url"), url);
+    obj.insert(QStringLiteral("pdfUrl"), pdfUrl);
     obj.insert(QStringLiteral("abstractText"), abstractText);
     obj.insert(QStringLiteral("type"), type);
     return obj;
@@ -73,6 +75,7 @@ NormalizedRecord NormalizedRecord::fromJson(const QJsonObject& obj) {
     r.venue = obj.value(QStringLiteral("venue")).toString();
     r.doi = obj.value(QStringLiteral("doi")).toString();
     r.url = obj.value(QStringLiteral("url")).toString();
+    r.pdfUrl = obj.value(QStringLiteral("pdfUrl")).toString();
     r.abstractText = obj.value(QStringLiteral("abstractText")).toString();
     r.type = obj.value(QStringLiteral("type")).toString(QStringLiteral("article"));
     return r;
