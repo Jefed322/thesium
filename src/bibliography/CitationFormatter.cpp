@@ -52,7 +52,15 @@ QString compactInitials(const QString& given) {
     return out;
 }
 
+QString authorList(const QList<Person>& people, const QString& style, int maxCount,
+                   const FormatOptions& options);
+
 QString authorList(const QList<Person>& people, const QString& style, int maxCount) {
+    return authorList(people, style, maxCount, FormatOptions());
+}
+
+QString authorList(const QList<Person>& people, const QString& style, int maxCount,
+                   const FormatOptions& options) {
     if (people.isEmpty()) return style == QStringLiteral("gbt7714") ? QStringLiteral("佚名")
                                                                     : QStringLiteral("Anonymous");
     QStringList list;
@@ -92,9 +100,14 @@ QString authorList(const QList<Person>& people, const QString& style, int maxCou
     QString s = list.join(style == QStringLiteral("ieee") ? QStringLiteral(", ")
                                                          : QStringLiteral("; "));
     if (people.size() > count) {
-        s += (style == QStringLiteral("vancouver") || style == QStringLiteral("ama") ||
-              style == QStringLiteral("cse")) ? QStringLiteral(", et al")
-                                             : QStringLiteral(", et al.");
+        if (style == QStringLiteral("gbt7714")) {
+            s += QStringLiteral(", ") + (options.gbtEtAl.isEmpty() ? QStringLiteral("等")
+                                                                   : options.gbtEtAl);
+        } else {
+            s += (style == QStringLiteral("vancouver") || style == QStringLiteral("ama") ||
+                  style == QStringLiteral("cse")) ? QStringLiteral(", et al")
+                                                 : QStringLiteral(", et al.");
+        }
     }
     return s;
 }
@@ -139,6 +152,14 @@ QString year(const BibEntry& e) {
 }
 
 QString doi(const BibEntry& e) { return e.doi(); }
+
+QString gbtWebAccessDate(const BibEntry& e, const FormatOptions& options) {
+    if (!options.gbtWebAccessDate) return {};
+    QString value = clean(e.get(QStringLiteral("urldate")));
+    if (value.isEmpty()) value = clean(e.get(QStringLiteral("accessdate")));
+    if (value.isEmpty()) return {};
+    return QStringLiteral(" [引用日期:") + value + QStringLiteral("]");
+}
 
 QString vol(const BibEntry& e) { return clean(e.get(QStringLiteral("volume"))); }
 QString num(const BibEntry& e) { return clean(e.get(QStringLiteral("number"))); }
@@ -212,7 +233,8 @@ BibEntry CitationFormatter::demoEntry() {
     return e;
 }
 
-QString CitationFormatter::format(const BibEntry& e, const QString& id, int index) {
+QString CitationFormatter::format(const BibEntry& e, const QString& id, int index,
+                                  const FormatOptions& options) {
     QList<Person> people;
     for (const QString& a : e.authors()) people.append(parsePerson(a));
     const QString serial = QStringLiteral("[%1]").arg(qMax(1, index));
@@ -225,25 +247,45 @@ QString CitationFormatter::format(const BibEntry& e, const QString& id, int inde
     const QString d = doi(e);
 
     if (id == QStringLiteral("gbt7714")) {
-        QString s = serial + QStringLiteral(" ") + authorList(people, id, 3) + QStringLiteral(". ");
-        s += t + mark(e.type);
+        QString s = serial + QStringLiteral(" ")
+                    + authorList(people, id, qMax(1, options.gbtAuthorLimit), options)
+                    + QStringLiteral(". ");
+        s += t + (options.gbtSpaceBeforeMarker ? QStringLiteral(" ") : QString())
+                + mark(e.type);
         if (!c.isEmpty()) s += QStringLiteral(". ") + c;
         s += QStringLiteral(", ") + y;
         if (!v.isEmpty()) s += QStringLiteral(", ") + v;
         if (!n.isEmpty()) s += QStringLiteral("(") + n + QStringLiteral(")");
         if (!p.isEmpty()) s += QStringLiteral(": ") + p;
+        s += gbtWebAccessDate(e, options);
         s += QStringLiteral(".");
         if (!d.isEmpty()) s += QStringLiteral(" DOI: ") + d + QStringLiteral(".");
         return s;
     }
     if (id == QStringLiteral("gbt7714-author-date")) {
-        QString s = authorList(people, QStringLiteral("gbt7714"), 3) + QStringLiteral(". ");
-        s += t + mark(e.type) + QStringLiteral(". ") + c + QStringLiteral(", ") + y;
+        QString s = authorList(people, QStringLiteral("gbt7714"),
+                               qMax(1, options.gbtAuthorLimit), options)
+                    + QStringLiteral(". ");
+        s += t + (options.gbtSpaceBeforeMarker ? QStringLiteral(" ") : QString())
+                + mark(e.type) + QStringLiteral(". ") + c + QStringLiteral(", ") + y;
         if (!v.isEmpty()) s += QStringLiteral(", ") + v;
         if (!n.isEmpty()) s += QStringLiteral("(") + n + QStringLiteral(")");
         if (!p.isEmpty()) s += QStringLiteral(": ") + p;
+        s += gbtWebAccessDate(e, options);
         s += QStringLiteral(".");
         if (!d.isEmpty()) s += QStringLiteral(" DOI: ") + d + QStringLiteral(".");
+        return s;
+    }
+    if (id == QStringLiteral("cse")) {
+        QString s = serial + QStringLiteral(" ") + authorList(people, id, 6, options)
+                    + QStringLiteral(". ") + t + QStringLiteral(". ");
+        if (!c.isEmpty()) s += c + QStringLiteral(". ");
+        s += y;
+        if (!v.isEmpty()) s += QStringLiteral(";") + v;
+        if (!n.isEmpty()) s += QStringLiteral("(") + n + QStringLiteral(")");
+        if (!p.isEmpty()) s += QStringLiteral(":") + p;
+        s += QStringLiteral(".");
+        if (!d.isEmpty()) s += QStringLiteral(" doi:") + d + QStringLiteral(".");
         return s;
     }
     if (id == QStringLiteral("apa")) {
@@ -382,6 +424,17 @@ QString CitationFormatter::format(const BibEntry& e, const QString& id, int inde
     s += QStringLiteral(".");
     if (!d.isEmpty()) s += QStringLiteral(" doi:") + d;
     return s;
+}
+
+QString CitationFormatter::formatBibliography(const QList<BibEntry>& entries,
+                                              const QString& styleId,
+                                              const FormatOptions& options) {
+    QStringList lines;
+    int index = 1;
+    for (const BibEntry& entry : entries) {
+        lines << format(entry, styleId, index++, options);
+    }
+    return lines.join(QStringLiteral("\n"));
 }
 
 QString CitationFormatter::sample(const QString& id) {

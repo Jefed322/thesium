@@ -161,6 +161,7 @@ set(UI_SOURCES
     src/ui/DuplicateDialog.cpp
     src/ui/ImportCenterDialog.cpp
     src/ui/ExportCenterDialog.cpp
+    src/ui/StyleManagerDialog.cpp
 )
 add_library(paper_ui STATIC ${UI_SOURCES})
 target_include_directories(paper_ui PUBLIC src/ui src/task)
@@ -460,6 +461,12 @@ if(BUILD_TESTING)
     target_include_directories(test_pdf_fulltext PRIVATE src/bibliography src/bibliography/online)
     target_link_libraries(test_pdf_fulltext PRIVATE paper_bib Qt6::Test Qt6::Network)
     add_test(NAME pdf_fulltext COMMAND test_pdf_fulltext)
+
+    qt_add_executable(test_citation_format_v2 tests/unit/test_citation_format_v2.cpp)
+    target_include_directories(test_citation_format_v2 PRIVATE src src/ui src/bibliography)
+    target_link_libraries(test_citation_format_v2 PRIVATE paper_ui paper_bib
+        Qt6::Test Qt6::Widgets)
+    add_test(NAME citation_format_v2 COMMAND test_citation_format_v2)
 
     qt_add_executable(test_delete_lifecycle tests/unit/test_delete_lifecycle.cpp)
     target_include_directories(test_delete_lifecycle PRIVATE src src/core src/editor)

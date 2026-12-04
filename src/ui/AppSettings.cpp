@@ -63,6 +63,12 @@ AppConfig AppConfig::defaults() {
     config.latexEditorLogRatio = QStringLiteral("7200:2800");
     config.wordShellNavRatio = QStringLiteral("1800:8200");
     config.pandocPath.clear();
+    config.gbtAuthorLimit = 3;
+    config.gbtSpaceBeforeMarker = true;
+    config.gbtEtAl = QStringLiteral("等");
+    config.gbtWebAccessDate = true;
+    config.stylesDir = QFileInfo(defaultLibraryPath()).absoluteDir()
+                           .absoluteFilePath(QStringLiteral("styles"));
     return config;
 }
 
@@ -180,6 +186,16 @@ AppConfig AppConfig::loadFrom(QSettings& settings) {
                                               config.wordShellNavRatio).toString();
     config.pandocPath = settings.value(QStringLiteral("convert/pandocPath"),
                                        config.pandocPath).toString();
+    config.gbtAuthorLimit = settings.value(QStringLiteral("citation/gbtAuthorLimit"),
+                                           config.gbtAuthorLimit).toInt();
+    config.gbtSpaceBeforeMarker = settings.value(QStringLiteral("citation/gbtSpaceBeforeMarker"),
+                                                 config.gbtSpaceBeforeMarker).toBool();
+    config.gbtEtAl = settings.value(QStringLiteral("citation/gbtEtAl"),
+                                    config.gbtEtAl).toString();
+    config.gbtWebAccessDate = settings.value(QStringLiteral("citation/gbtWebAccessDate"),
+                                             config.gbtWebAccessDate).toBool();
+    config.stylesDir = settings.value(QStringLiteral("citation/stylesDir"),
+                                      config.stylesDir).toString();
     return config;
 }
 
@@ -246,6 +262,11 @@ void AppConfig::saveTo(QSettings& settings) const {
     settings.setValue(QStringLiteral("layout/latexTriPaneEnabled"), latexTriPaneEnabled);
     settings.setValue(QStringLiteral("layout/wordShellNavRatio"), wordShellNavRatio);
     settings.setValue(QStringLiteral("convert/pandocPath"), pandocPath);
+    settings.setValue(QStringLiteral("citation/gbtAuthorLimit"), gbtAuthorLimit);
+    settings.setValue(QStringLiteral("citation/gbtSpaceBeforeMarker"), gbtSpaceBeforeMarker);
+    settings.setValue(QStringLiteral("citation/gbtEtAl"), gbtEtAl);
+    settings.setValue(QStringLiteral("citation/gbtWebAccessDate"), gbtWebAccessDate);
+    settings.setValue(QStringLiteral("citation/stylesDir"), stylesDir);
     settings.sync();
 }
 

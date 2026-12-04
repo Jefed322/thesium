@@ -78,6 +78,13 @@ struct AppConfig {
     bool enableRevisionCompare = true;   // 文档比较与块级接受/拒绝
     bool enableSpellCheck = false;       // 轻量英文拼写提示（默认关闭，避免干扰中文论文）
 
+    // ---- v6.1 文献格式与样式管理 ----
+    int gbtAuthorLimit = 3;
+    bool gbtSpaceBeforeMarker = true;
+    QString gbtEtAl = QStringLiteral("等");
+    bool gbtWebAccessDate = true;
+    QString stylesDir;
+
     static AppConfig defaults();
     static QString defaultLibraryPath();
     static QString defaultCachePath();
