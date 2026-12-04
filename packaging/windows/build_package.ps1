@@ -1,5 +1,6 @@
 param(
     [string]$QtBin = 'D:\Qt\6.8.3\mingw_64\bin',
+    [string]$BuildDirOverride,
     [string]$Version = '5.9.3',
     [string]$CertificatePath,
     [string]$CertificatePassword,
@@ -21,7 +22,11 @@ $ErrorActionPreference = 'Stop'
 
 $packagingDir = $PSScriptRoot
 $root = Split-Path -Parent (Split-Path -Parent $packagingDir)
-$buildDir = Join-Path $root 'build'
+if ($BuildDirOverride) {
+    $buildDir = $BuildDirOverride
+} else {
+    $buildDir = Join-Path $root 'build'
+}
 $exe = Join-Path $buildDir 'Thesium.exe'
 
 if (-not (Test-Path $exe)) {
