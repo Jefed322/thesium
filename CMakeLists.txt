@@ -69,6 +69,8 @@ set(EDITOR_SOURCES
     src/editor/CodeFolding.cpp
     src/editor/LiveLinter.cpp
     src/editor/EditorInteraction.cpp
+    src/editor/MacroEngine.cpp
+    src/editor/SnippetManager.cpp
 )
 add_library(paper_editor STATIC ${EDITOR_SOURCES})
 target_include_directories(paper_editor PUBLIC src/editor src)
@@ -489,6 +491,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_editor_interaction_gui PRIVATE paper_editor paper_ui
         Qt6::Test Qt6::Widgets)
     add_test(NAME editor_interaction_gui COMMAND test_editor_interaction_gui)
+
+    qt_add_executable(test_editor_macros tests/unit/test_editor_macros.cpp)
+    target_include_directories(test_editor_macros PRIVATE src/editor)
+    target_link_libraries(test_editor_macros PRIVATE paper_editor Qt6::Test Qt6::Core)
+    add_test(NAME editor_macros COMMAND test_editor_macros)
 
     qt_add_executable(test_delete_lifecycle tests/unit/test_delete_lifecycle.cpp)
     target_include_directories(test_delete_lifecycle PRIVATE src src/core src/editor)
