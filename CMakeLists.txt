@@ -106,6 +106,8 @@ set(BIB_SOURCES
     src/bibliography/online/SearchAdapter.cpp
     src/bibliography/online/OnlineAdapters.cpp
     src/bibliography/ReferenceImporter.cpp
+    src/bibliography/LibraryGroups.cpp
+    src/bibliography/DuplicateFinder.cpp
     src/bibliography/csl/CslJsonMapper.cpp
     src/bibliography/csl/CslStyleRepository.cpp
     src/bibliography/csl/CslBblGenerator.cpp
@@ -428,6 +430,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_bib_detail_gui PRIVATE paper_ui paper_bib
         Qt6::Test Qt6::Widgets)
     add_test(NAME bib_detail_gui COMMAND test_bib_detail_gui)
+
+    qt_add_executable(test_lib_meta_v2 tests/unit/test_lib_meta_v2.cpp)
+    target_include_directories(test_lib_meta_v2 PRIVATE src/bibliography)
+    target_link_libraries(test_lib_meta_v2 PRIVATE paper_bib Qt6::Test Qt6::Core)
+    add_test(NAME lib_meta_v2 COMMAND test_lib_meta_v2)
 
     qt_add_executable(test_delete_lifecycle tests/unit/test_delete_lifecycle.cpp)
     target_include_directories(test_delete_lifecycle PRIVATE src src/core src/editor)

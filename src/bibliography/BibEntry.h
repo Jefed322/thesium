@@ -28,6 +28,15 @@ struct BibEntry {
     QStringList tags;
     QMap<QString, QString> extra;
 
+    // v6.1.0 EndNote 风格管理字段（存旁车 meta，不写入 .bib）
+    QString groupId;                      // 叶子分组 id，空 = 未分组
+    int rating = 0;                       // 星级 0..5
+    bool read = false;                    // 已读状态
+    QStringList attachments;              // 附件路径列表，[0] 与 pdfPath 镜像
+    QString notes;                        // 研究笔记
+    bool trashed = false;                 // 回收站标记
+    QString deletedAt;                    // ISO8601 删除时间
+
     QString get(const QString& name, const QString& fallback = {}) const;
     QString title() const { return get(QStringLiteral("title")); }
     QString year() const { return get(QStringLiteral("year")); }

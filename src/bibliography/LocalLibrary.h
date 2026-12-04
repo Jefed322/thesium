@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BibEntry.h"
+#include "LibraryGroups.h"
 
 #include <QList>
 #include <QMap>
@@ -33,8 +34,31 @@ public:
     AddOutcome add(const BibEntry& entry, bool dedup = true);
     BibEntry* get(const QString& key);
     const BibEntry* get(const QString& key) const;
+    /** 默认排除回收站条目。 */
     QList<BibEntry> all() const;
+    /** 含回收站条目的完整列表。 */
+    QList<BibEntry> allIncludingTrashed() const;
+    QList<BibEntry> trashedEntries() const;
     QList<BibEntry> search(const QString& query, int limit = 20) const;
+
+    // ---- v6.1.0 CRUD（改内存，调用方需显式 save()）----
+    /** 删除：toTrash=true 时移入回收站，否则永久删除。 */
+    bool remove(const QString& key, bool toTrash = true);
+    bool restore(const QString& key);
+    bool purge(const QString& key);
+    bool update(const QString& key, const BibEntry& entry);
+    /** 重命名引用键，同步更新指纹索引与 meta。 */
+    bool renameKey(const QString& oldKey, const QString& newKey, QString* error = nullptr);
+    int batchUpdate(const QList<QPair<QString, BibEntry>>& updates);
+    bool attachPdf(const QString& key, const QString& pdfPath);
+    bool setGroup(const QString& key, const QString& groupId);
+    bool setRating(const QString& key, int rating);
+    bool setRead(const QString& key, bool read);
+    bool setNotes(const QString& key, const QString& notes);
+
+    LibraryGroups& groups() { return m_groups; }
+    const LibraryGroups& groups() const { return m_groups; }
+    void setGroups(const LibraryGroups& groups) { m_groups = groups; }
 
     QString bibPath() const { return m_bibPath; }
     QString metaPath() const { return m_metaPath; }
@@ -50,6 +74,7 @@ private:
     QMap<QString, BibEntry> m_byKey;
     QMap<QString, QString> m_byFingerprint;
     QMap<QString, QJsonObject> m_meta;
+    LibraryGroups m_groups;
 };
 
 } // namespace PaperStudio::Bib
