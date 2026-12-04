@@ -1,4 +1,5 @@
 #include "CompileService.h"
+#include "EngineProfile.h"
 #include <QProcess>
 #include <QFileInfo>
 #include <QDir>
@@ -9,26 +10,39 @@ namespace paper {
 
 CompileService::CompileService(QObject* parent) : QObject(parent) {}
 
-void CompileService::setTectonicPath(const QString& path) { m_tectonicPath = path; }
+void CompileService::setTectonicPath(const QString& path) {
+    m_tectonicPath = path;
+    m_engineId = QStringLiteral("tectonic");
+    m_enginePath = path;
+}
+
+void CompileService::setEngineProfile(const QString& id, const QString& path) {
+    m_engineId = id.isEmpty() ? QStringLiteral("tectonic") : id;
+    m_enginePath = path;
+    if (m_engineId == QStringLiteral("tectonic")) m_tectonicPath = path;
+}
 
 CompileResult CompileService::compile(const QString& texPath, const QString& outdir,
                                       bool synctex, int timeoutMs) {
     CompileResult result;
-    if (m_tectonicPath.isEmpty()) {
-        result.log = QStringLiteral("未设置 Tectonic 可执行文件路径");
+    const QString executable = m_engineId == QStringLiteral("tectonic")
+                                   ? (m_enginePath.isEmpty() ? m_tectonicPath : m_enginePath)
+                                   : m_enginePath;
+    if (executable.isEmpty()) {
+        result.log = m_engineId == QStringLiteral("tectonic")
+                         ? QStringLiteral("未设置 Tectonic 可执行文件路径")
+                         : QStringLiteral("未设置 XeLaTeX 可执行文件路径");
         return result;
     }
     QDir().mkpath(outdir);
 
-    QStringList args;
-    args << QStringLiteral("-X") << QStringLiteral("compile");
-    if (synctex) args << QStringLiteral("--synctex"); // 0.17+ 为布尔开关
-    args << QStringLiteral("--outdir") << outdir << texPath;
+    const QStringList args =
+        EngineProfileResolver::buildArgs(m_engineId, texPath, outdir, synctex);
 
     QProcess proc;
     QElapsedTimer timer;
     timer.start();
-    proc.start(m_tectonicPath, args);
+    proc.start(executable, args);
     if (!proc.waitForFinished(timeoutMs)) {
         proc.kill();
         proc.waitForFinished();

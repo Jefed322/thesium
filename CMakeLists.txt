@@ -85,6 +85,7 @@ set(COMPILE_SOURCES
     src/compile/CompileSession.cpp
     src/compile/SyncTexParser.cpp
     src/compile/CompileCache.cpp
+    src/compile/EngineProfile.cpp
 )
 add_library(paper_compile STATIC ${COMPILE_SOURCES})
 target_include_directories(paper_compile PUBLIC src/compile)
@@ -496,6 +497,12 @@ if(BUILD_TESTING)
     target_include_directories(test_editor_macros PRIVATE src/editor)
     target_link_libraries(test_editor_macros PRIVATE paper_editor Qt6::Test Qt6::Core)
     add_test(NAME editor_macros COMMAND test_editor_macros)
+
+    qt_add_executable(test_settings_engine tests/unit/test_settings_engine.cpp)
+    target_include_directories(test_settings_engine PRIVATE src src/ui src/compile src/app)
+    target_link_libraries(test_settings_engine PRIVATE paper_ui paper_compile paper_persist
+        Qt6::Test Qt6::Widgets)
+    add_test(NAME settings_engine COMMAND test_settings_engine)
 
     qt_add_executable(test_delete_lifecycle tests/unit/test_delete_lifecycle.cpp)
     target_include_directories(test_delete_lifecycle PRIVATE src src/core src/editor)

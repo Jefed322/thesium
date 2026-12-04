@@ -69,6 +69,17 @@ AppConfig AppConfig::defaults() {
     config.gbtWebAccessDate = true;
     config.stylesDir = QFileInfo(defaultLibraryPath()).absoluteDir()
                            .absoluteFilePath(QStringLiteral("styles"));
+    config.engineProfile = QStringLiteral("tectonic");
+    config.enginePath.clear();
+    config.encoding = QStringLiteral("UTF-8");
+    config.editorFont.clear();
+    config.colorScheme = QStringLiteral("modern");
+    config.spellLanguage = QStringLiteral("zh_CN");
+    config.autoRestoreBuffer = true;
+    config.enableCompletion = true;
+    config.enableFolding = true;
+    config.enableLint = true;
+    config.showSymbolPanel = false;
     return config;
 }
 
@@ -196,6 +207,28 @@ AppConfig AppConfig::loadFrom(QSettings& settings) {
                                              config.gbtWebAccessDate).toBool();
     config.stylesDir = settings.value(QStringLiteral("citation/stylesDir"),
                                       config.stylesDir).toString();
+    config.engineProfile = settings.value(QStringLiteral("engine/profile"),
+                                          config.engineProfile).toString();
+    config.enginePath = settings.value(QStringLiteral("engine/path"),
+                                       config.enginePath).toString();
+    config.encoding = settings.value(QStringLiteral("engine/encoding"),
+                                     config.encoding).toString();
+    config.editorFont = settings.value(QStringLiteral("editor/font"),
+                                       config.editorFont).toString();
+    config.colorScheme = settings.value(QStringLiteral("ui/colorScheme"),
+                                        config.colorScheme).toString();
+    config.spellLanguage = settings.value(QStringLiteral("editor/spellLanguage"),
+                                          config.spellLanguage).toString();
+    config.autoRestoreBuffer = settings.value(QStringLiteral("editor/autoRestoreBuffer"),
+                                              config.autoRestoreBuffer).toBool();
+    config.enableCompletion = settings.value(QStringLiteral("editor/completion"),
+                                             config.enableCompletion).toBool();
+    config.enableFolding = settings.value(QStringLiteral("editor/folding"),
+                                          config.enableFolding).toBool();
+    config.enableLint = settings.value(QStringLiteral("editor/lint"),
+                                       config.enableLint).toBool();
+    config.showSymbolPanel = settings.value(QStringLiteral("editor/showSymbolPanel"),
+                                            config.showSymbolPanel).toBool();
     return config;
 }
 
@@ -267,6 +300,17 @@ void AppConfig::saveTo(QSettings& settings) const {
     settings.setValue(QStringLiteral("citation/gbtEtAl"), gbtEtAl);
     settings.setValue(QStringLiteral("citation/gbtWebAccessDate"), gbtWebAccessDate);
     settings.setValue(QStringLiteral("citation/stylesDir"), stylesDir);
+    settings.setValue(QStringLiteral("engine/profile"), engineProfile);
+    settings.setValue(QStringLiteral("engine/path"), enginePath);
+    settings.setValue(QStringLiteral("engine/encoding"), encoding);
+    settings.setValue(QStringLiteral("editor/font"), editorFont);
+    settings.setValue(QStringLiteral("ui/colorScheme"), colorScheme);
+    settings.setValue(QStringLiteral("editor/spellLanguage"), spellLanguage);
+    settings.setValue(QStringLiteral("editor/autoRestoreBuffer"), autoRestoreBuffer);
+    settings.setValue(QStringLiteral("editor/completion"), enableCompletion);
+    settings.setValue(QStringLiteral("editor/folding"), enableFolding);
+    settings.setValue(QStringLiteral("editor/lint"), enableLint);
+    settings.setValue(QStringLiteral("editor/showSymbolPanel"), showSymbolPanel);
     settings.sync();
 }
 

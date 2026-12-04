@@ -85,6 +85,19 @@ struct AppConfig {
     bool gbtWebAccessDate = true;
     QString stylesDir;
 
+    // ---- v6.1 编辑器与引擎配置（TeXstudio 映射） ----
+    QString engineProfile = QStringLiteral("tectonic");
+    QString enginePath;
+    QString encoding = QStringLiteral("UTF-8");
+    QString editorFont;
+    QString colorScheme = QStringLiteral("modern");
+    QString spellLanguage = QStringLiteral("zh_CN");
+    bool autoRestoreBuffer = true;
+    bool enableCompletion = true;
+    bool enableFolding = true;
+    bool enableLint = true;
+    bool showSymbolPanel = false;
+
     static AppConfig defaults();
     static QString defaultLibraryPath();
     static QString defaultCachePath();

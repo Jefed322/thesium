@@ -32,9 +32,13 @@ class CompileService : public QObject {
 public:
     explicit CompileService(QObject* parent = nullptr);
 
-    /** 设置 tectonic.exe 路径。 */
+    /** 设置 tectonic.exe 路径（兼容旧调用）。 */
     void setTectonicPath(const QString& path);
     QString tectonicPath() const { return m_tectonicPath; }
+
+    /** 6.1: 选择引擎配置档案；path 为空表示从 PATH 查找。 */
+    void setEngineProfile(const QString& id, const QString& path = {});
+    QString engineProfile() const { return m_engineId; }
 
     /** 同步编译（UI 应在工作线程调用）。 */
     CompileResult compile(const QString& texPath, const QString& outdir,
@@ -45,6 +49,8 @@ public:
 
 private:
     QString m_tectonicPath;
+    QString m_engineId = QStringLiteral("tectonic");
+    QString m_enginePath;
 };
 
 } // namespace paper

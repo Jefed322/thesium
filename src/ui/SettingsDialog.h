@@ -15,7 +15,7 @@ class QTabWidget;
 
 namespace paper {
 
-/** 设置页：常规 / 同步后端 / 协作 / 自动更新。 */
+/** 设置页：常规 / 编辑器 / 编译与引擎 / 快捷键与宏 / 同步后端 / 协作 / 自动更新。 */
 class SettingsDialog : public QDialog {
     Q_OBJECT
 
@@ -34,6 +34,9 @@ private Q_SLOTS:
 
 private:
     QWidget* createGeneralTab(const AppConfig& config);
+    QWidget* createEditorTab(const AppConfig& config);
+    QWidget* createEngineTab(const AppConfig& config);
+    QWidget* createKeymapTab();
     QWidget* createSyncTab(const AppConfig& config);
     QWidget* createCollaborationTab(const AppConfig& config);
     QWidget* createUpdateTab(const AppConfig& config);
@@ -50,6 +53,26 @@ private:
     QSpinBox* m_cacheTtl = nullptr;
     QSpinBox* m_compileTimeout = nullptr;
     QCheckBox* m_sources[4] = {};
+
+    // 编辑器
+    QLineEdit* m_editorFont = nullptr;
+    QComboBox* m_colorScheme = nullptr;
+    QComboBox* m_spellLanguage = nullptr;
+    QCheckBox* m_autoRestore = nullptr;
+    QCheckBox* m_completion = nullptr;
+    QCheckBox* m_folding = nullptr;
+    QCheckBox* m_lint = nullptr;
+    QCheckBox* m_symbolPanel = nullptr;
+
+    // 编译与引擎
+    QComboBox* m_engineProfile = nullptr;
+    QLineEdit* m_enginePath = nullptr;
+    QComboBox* m_encoding = nullptr;
+    QSpinBox* m_gbtAuthorLimit = nullptr;
+    QCheckBox* m_gbtMarkerSpace = nullptr;
+    QLineEdit* m_gbtEtAl = nullptr;
+    QCheckBox* m_gbtWebDate = nullptr;
+    QLineEdit* m_stylesDir = nullptr;
 
     // 同步
     QComboBox* m_syncBackend = nullptr;

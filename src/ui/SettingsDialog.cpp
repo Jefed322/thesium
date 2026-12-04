@@ -1,5 +1,7 @@
 #include "SettingsDialog.h"
 
+#include "KeymapDialog.h"
+
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QComboBox>
@@ -49,6 +51,9 @@ SettingsDialog::SettingsDialog(const AppConfig& config, QWidget* parent)
     auto* root = new QVBoxLayout(this);
     m_tabs = new QTabWidget(this);
     m_tabs->addTab(createGeneralTab(config), QStringLiteral("常规"));
+    m_tabs->addTab(createEditorTab(config), QStringLiteral("编辑器"));
+    m_tabs->addTab(createEngineTab(config), QStringLiteral("编译与引擎"));
+    m_tabs->addTab(createKeymapTab(), QStringLiteral("快捷键与宏"));
     m_tabs->addTab(createSyncTab(config), QStringLiteral("同步后端"));
     m_tabs->addTab(createCollaborationTab(config), QStringLiteral("协作"));
     m_tabs->addTab(createUpdateTab(config), QStringLiteral("更新"));
@@ -141,6 +146,110 @@ QWidget* SettingsDialog::createGeneralTab(const AppConfig& config) {
     connect(browseTectonic, &QPushButton::clicked, this, &SettingsDialog::browseTectonic);
     connect(browsePandoc, &QPushButton::clicked, this, &SettingsDialog::browsePandoc);
     connect(browseLibrary, &QPushButton::clicked, this, &SettingsDialog::browseLibrary);
+    return page;
+}
+
+QWidget* SettingsDialog::createEditorTab(const AppConfig& config) {
+    auto* page = new QWidget(this);
+    auto* form = new QFormLayout(page);
+
+    m_editorFont = lineEdit(page, config.editorFont,
+                            QStringLiteral("留空则使用系统等宽字体"));
+    m_editorFont->setObjectName(QStringLiteral("settingsEditorFont"));
+    form->addRow(QStringLiteral("编辑器字体"), m_editorFont);
+
+    m_colorScheme = new QComboBox(page);
+    m_colorScheme->setObjectName(QStringLiteral("settingsColorScheme"));
+    m_colorScheme->addItem(QStringLiteral("现代"), QStringLiteral("modern"));
+    m_colorScheme->addItem(QStringLiteral("柔和"), QStringLiteral("soft"));
+    m_colorScheme->setCurrentIndex(m_colorScheme->findData(config.colorScheme));
+    form->addRow(QStringLiteral("配色方案"), m_colorScheme);
+
+    m_spellLanguage = new QComboBox(page);
+    m_spellLanguage->setObjectName(QStringLiteral("settingsSpellLanguage"));
+    m_spellLanguage->addItem(QStringLiteral("中文"), QStringLiteral("zh_CN"));
+    m_spellLanguage->addItem(QStringLiteral("英语"), QStringLiteral("en_US"));
+    m_spellLanguage->setCurrentIndex(m_spellLanguage->findData(config.spellLanguage));
+    form->addRow(QStringLiteral("拼写语言"), m_spellLanguage);
+
+    m_autoRestore = new QCheckBox(QStringLiteral("启动时恢复未保存缓冲区"), page);
+    m_completion = new QCheckBox(QStringLiteral("启用自动补全"), page);
+    m_folding = new QCheckBox(QStringLiteral("启用代码折叠"), page);
+    m_lint = new QCheckBox(QStringLiteral("启用实时诊断"), page);
+    m_symbolPanel = new QCheckBox(QStringLiteral("显示符号面板"), page);
+    m_autoRestore->setChecked(config.autoRestoreBuffer);
+    m_completion->setChecked(config.enableCompletion);
+    m_folding->setChecked(config.enableFolding);
+    m_lint->setChecked(config.enableLint);
+    m_symbolPanel->setChecked(config.showSymbolPanel);
+    form->addRow(m_autoRestore);
+    form->addRow(m_completion);
+    form->addRow(m_folding);
+    form->addRow(m_lint);
+    form->addRow(m_symbolPanel);
+    return page;
+}
+
+QWidget* SettingsDialog::createEngineTab(const AppConfig& config) {
+    auto* page = new QWidget(this);
+    auto* form = new QFormLayout(page);
+
+    m_engineProfile = new QComboBox(page);
+    m_engineProfile->setObjectName(QStringLiteral("settingsEngineProfile"));
+    m_engineProfile->addItem(QStringLiteral("Tectonic（默认）"), QStringLiteral("tectonic"));
+    m_engineProfile->addItem(QStringLiteral("外部 XeLaTeX"), QStringLiteral("xelatex"));
+    m_engineProfile->setCurrentIndex(m_engineProfile->findData(config.engineProfile));
+    form->addRow(QStringLiteral("编译引擎"), m_engineProfile);
+
+    m_enginePath = lineEdit(page, config.enginePath,
+                            QStringLiteral("XeLaTeX 留空则从 PATH 查找"));
+    m_enginePath->setObjectName(QStringLiteral("settingsEnginePath"));
+    form->addRow(QStringLiteral("可执行文件"), m_enginePath);
+
+    m_encoding = new QComboBox(page);
+    m_encoding->setObjectName(QStringLiteral("settingsEncoding"));
+    m_encoding->addItem(QStringLiteral("UTF-8"), QStringLiteral("UTF-8"));
+    m_encoding->addItem(QStringLiteral("GB18030"), QStringLiteral("GB18030"));
+    m_encoding->setCurrentIndex(m_encoding->findData(config.encoding));
+    form->addRow(QStringLiteral("工作副本编码"), m_encoding);
+
+    m_gbtAuthorLimit = new QSpinBox(page);
+    m_gbtAuthorLimit->setObjectName(QStringLiteral("settingsGbtAuthorLimit"));
+    m_gbtAuthorLimit->setRange(1, 20);
+    m_gbtAuthorLimit->setValue(config.gbtAuthorLimit);
+    form->addRow(QStringLiteral("GB/T 作者上限"), m_gbtAuthorLimit);
+
+    m_gbtMarkerSpace = new QCheckBox(QStringLiteral("文献类型标识前留空格"), page);
+    m_gbtMarkerSpace->setChecked(config.gbtSpaceBeforeMarker);
+    form->addRow(m_gbtMarkerSpace);
+
+    m_gbtEtAl = lineEdit(page, config.gbtEtAl);
+    m_gbtEtAl->setObjectName(QStringLiteral("settingsGbtEtAl"));
+    form->addRow(QStringLiteral("GB/T 省略作者写法"), m_gbtEtAl);
+
+    m_gbtWebDate = new QCheckBox(QStringLiteral("电子文献显示引用日期"), page);
+    m_gbtWebDate->setChecked(config.gbtWebAccessDate);
+    form->addRow(m_gbtWebDate);
+
+    m_stylesDir = lineEdit(page, config.stylesDir);
+    m_stylesDir->setObjectName(QStringLiteral("settingsStylesDir"));
+    form->addRow(QStringLiteral("样式目录"), m_stylesDir);
+    form->addRow(new QLabel(QStringLiteral(".ens 仅登记路径与启停，不解释、不随包分发。"), page));
+    return page;
+}
+
+QWidget* SettingsDialog::createKeymapTab() {
+    auto* page = new QWidget(this);
+    auto* root = new QVBoxLayout(page);
+    root->addWidget(new QLabel(QStringLiteral("自定义快捷键、录制宏与管理代码片段。"), page));
+    auto* open = new QPushButton(QStringLiteral("打开快捷键与宏…"), page);
+    open->setObjectName(QStringLiteral("settingsOpenKeymap"));
+    connect(open, &QPushButton::clicked, this, [this]() {
+        KeymapDialog dialog(this);
+        dialog.exec();
+    });
+    root->addWidget(open);
+    root->addStretch(1);
     return page;
 }
 
@@ -339,6 +448,23 @@ AppConfig SettingsDialog::config() const {
     result.autoUpdateEnabled = m_autoUpdate->isChecked();
     result.updateManifestUrl = m_updateManifestUrl->text().trimmed();
     result.updateCheckHours = m_updateCheckHours->value();
+
+    result.editorFont = m_editorFont->text().trimmed();
+    result.colorScheme = m_colorScheme->currentData().toString();
+    result.spellLanguage = m_spellLanguage->currentData().toString();
+    result.autoRestoreBuffer = m_autoRestore->isChecked();
+    result.enableCompletion = m_completion->isChecked();
+    result.enableFolding = m_folding->isChecked();
+    result.enableLint = m_lint->isChecked();
+    result.showSymbolPanel = m_symbolPanel->isChecked();
+    result.engineProfile = m_engineProfile->currentData().toString();
+    result.enginePath = m_enginePath->text().trimmed();
+    result.encoding = m_encoding->currentData().toString();
+    result.gbtAuthorLimit = m_gbtAuthorLimit->value();
+    result.gbtSpaceBeforeMarker = m_gbtMarkerSpace->isChecked();
+    result.gbtEtAl = m_gbtEtAl->text().trimmed();
+    result.gbtWebAccessDate = m_gbtWebDate->isChecked();
+    result.stylesDir = m_stylesDir->text().trimmed();
     return result;
 }
 
@@ -427,6 +553,23 @@ void SettingsDialog::restoreDefaults() {
     m_autoUpdate->setChecked(defaults.autoUpdateEnabled);
     m_updateManifestUrl->setText(defaults.updateManifestUrl);
     m_updateCheckHours->setValue(defaults.updateCheckHours);
+
+    m_editorFont->setText(defaults.editorFont);
+    m_colorScheme->setCurrentIndex(m_colorScheme->findData(defaults.colorScheme));
+    m_spellLanguage->setCurrentIndex(m_spellLanguage->findData(defaults.spellLanguage));
+    m_autoRestore->setChecked(defaults.autoRestoreBuffer);
+    m_completion->setChecked(defaults.enableCompletion);
+    m_folding->setChecked(defaults.enableFolding);
+    m_lint->setChecked(defaults.enableLint);
+    m_symbolPanel->setChecked(defaults.showSymbolPanel);
+    m_engineProfile->setCurrentIndex(m_engineProfile->findData(defaults.engineProfile));
+    m_enginePath->setText(defaults.enginePath);
+    m_encoding->setCurrentIndex(m_encoding->findData(defaults.encoding));
+    m_gbtAuthorLimit->setValue(defaults.gbtAuthorLimit);
+    m_gbtMarkerSpace->setChecked(defaults.gbtSpaceBeforeMarker);
+    m_gbtEtAl->setText(defaults.gbtEtAl);
+    m_gbtWebDate->setChecked(defaults.gbtWebAccessDate);
+    m_stylesDir->setText(defaults.stylesDir);
 }
 
 } // namespace paper
