@@ -63,6 +63,10 @@ public:
     QVector<FoldRange> foldRanges() const { return m_foldRanges; }
     QVector<SemanticRange> semanticRanges() const;
 
+    /** 列选与多光标入口：由 Alt+拖拽/多光标动作在 P6 中接线。 */
+    void selectColumn(int anchorPos, int cursorPos);
+    void insertAtCursors(const QVector<int>& positions, const QString& text);
+
 signals:
     void sourceChanged(int cursorPos);
     /** 鼠标悬停到源码某位置，由主窗口判断是否落在 \cite 片段并显示卡片。 */

@@ -1,5 +1,6 @@
 #include "SourceEditor.h"
 #include "DocumentModel.h"
+#include "EditorInteraction.h"
 #include "IncrementalParser.h"
 #include "LatexCompleter.h"
 #include "ui/Theme.h"
@@ -303,7 +304,35 @@ void SourceEditor::onTextChanged() {
     emit sourceChanged(textCursor().position());
 }
 
+void SourceEditor::selectColumn(int anchorPos, int cursorPos) {
+    const ColumnSelection selection = EditorInteraction::columnSelection(
+        toPlainText(), anchorPos, cursorPos);
+    QTextCursor cursor = textCursor();
+    cursor.setPosition(selection.start);
+    cursor.setPosition(selection.end, QTextCursor::KeepAnchor);
+    setTextCursor(cursor);
+}
+
+void SourceEditor::insertAtCursors(const QVector<int>& positions, const QString& text) {
+    QVector<int> newCursors;
+    const QString source = EditorInteraction::applyMultiCursor(toPlainText(), positions, text,
+                                                               &newCursors);
+    setPlainText(source);
+    if (!newCursors.isEmpty()) {
+        QTextCursor cursor = textCursor();
+        cursor.setPosition(newCursors.last());
+        setTextCursor(cursor);
+    }
+}
+
 void SourceEditor::keyPressEvent(QKeyEvent* e) {
+    // 智能缩进：\begin{...} 后自动增加一级，\end{...} 行减少一级。
+    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+        const int pos = textCursor().position();
+        const QString indent = EditorInteraction::indentForNextLine(toPlainText(), pos);
+        insertPlainText(QStringLiteral("\n") + indent);
+        return;
+    }
     // Tab 插入两个空格（LaTeX 习惯）
     if (e->key() == Qt::Key_Tab) {
         insertPlainText(QStringLiteral("  "));

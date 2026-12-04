@@ -68,6 +68,7 @@ set(EDITOR_SOURCES
     src/editor/LatexCompleter.cpp
     src/editor/CodeFolding.cpp
     src/editor/LiveLinter.cpp
+    src/editor/EditorInteraction.cpp
 )
 add_library(paper_editor STATIC ${EDITOR_SOURCES})
 target_include_directories(paper_editor PUBLIC src/editor src)
@@ -168,6 +169,9 @@ set(UI_SOURCES
     src/ui/ImportCenterDialog.cpp
     src/ui/ExportCenterDialog.cpp
     src/ui/StyleManagerDialog.cpp
+    src/ui/SymbolPanel.cpp
+    src/ui/CommandWizardDialog.cpp
+    src/ui/KeymapDialog.cpp
 )
 add_library(paper_ui STATIC ${UI_SOURCES})
 target_include_directories(paper_ui PUBLIC src/ui src/task)
@@ -479,6 +483,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_editor_ide_core PRIVATE paper_editor paper_ui
         Qt6::Test Qt6::Widgets)
     add_test(NAME editor_ide_core COMMAND test_editor_ide_core)
+
+    qt_add_executable(test_editor_interaction_gui tests/unit/test_editor_interaction_gui.cpp)
+    target_include_directories(test_editor_interaction_gui PRIVATE src src/core src/editor src/ui src/compile)
+    target_link_libraries(test_editor_interaction_gui PRIVATE paper_editor paper_ui
+        Qt6::Test Qt6::Widgets)
+    add_test(NAME editor_interaction_gui COMMAND test_editor_interaction_gui)
 
     qt_add_executable(test_delete_lifecycle tests/unit/test_delete_lifecycle.cpp)
     target_include_directories(test_delete_lifecycle PRIVATE src src/core src/editor)
