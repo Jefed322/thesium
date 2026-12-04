@@ -69,7 +69,14 @@ QVector<CompileError> CompileService::parseLog(const QString& log) {
             e.file = m.captured(1);
             e.line = m.captured(2).toInt();
             e.message = m.captured(3).trimmed();
-            e.kind = QStringLiteral("error");
+            // Tectonic 会把字体缺字、Overfull 等 TeX 警告也写成 file:line: 形式，
+            // 不能一律当作错误；否则用户会看到满屏红叉却不知道只是符号提示。
+            const bool isWarning =
+                e.message.contains(QStringLiteral("Missing character"), Qt::CaseInsensitive)
+                || e.message.contains(QStringLiteral("Warning"), Qt::CaseInsensitive)
+                || e.message.startsWith(QStringLiteral("Overfull"), Qt::CaseInsensitive)
+                || e.message.startsWith(QStringLiteral("Underfull"), Qt::CaseInsensitive);
+            e.kind = isWarning ? QStringLiteral("warning") : QStringLiteral("error");
             errors.append(e);
             continue;
         }

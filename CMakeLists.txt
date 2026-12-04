@@ -72,6 +72,7 @@ target_link_libraries(paper_editor PUBLIC paper_core Qt6::Widgets)
 # ---------------- 编译与预览库（S2） ----------------
 set(COMPILE_SOURCES
     src/compile/CompileService.cpp
+    src/compile/CompileIssueAdvisor.cpp
     src/compile/CompileSession.cpp
     src/compile/SyncTexParser.cpp
     src/compile/CompileCache.cpp
@@ -172,6 +173,7 @@ add_library(paper_shell STATIC
     src/shell/ModeHost.cpp
     src/shell/ChapterOutline.cpp
     src/shell/CompileLogPanel.cpp
+    src/shell/IssueAdviceDialog.cpp
     src/shell/WordModeShell.cpp
     src/shell/LatexModeShell.cpp
     src/shell/SourcePdfSyncController.cpp
@@ -406,6 +408,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_preview_page_check PRIVATE paper_preview
         Qt6::Test Qt6::Widgets Qt6::Pdf)
     add_test(NAME preview_page_check COMMAND test_preview_page_check)
+
+    qt_add_executable(test_compile_issue_advice tests/unit/test_compile_issue_advice.cpp)
+    target_include_directories(test_compile_issue_advice PRIVATE src src/compile src/shell)
+    target_link_libraries(test_compile_issue_advice PRIVATE paper_compile paper_shell
+        Qt6::Test Qt6::Widgets)
+    add_test(NAME compile_issue_advice COMMAND test_compile_issue_advice)
 
     qt_add_executable(test_bib_detail_gui tests/unit/test_bib_detail_gui.cpp)
     target_include_directories(test_bib_detail_gui PRIVATE src src/ui src/bibliography)

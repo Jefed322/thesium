@@ -1,5 +1,8 @@
 #include "CompileLogPanel.h"
 
+#include "CompileIssueAdvisor.h"
+#include "IssueAdviceDialog.h"
+
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -9,6 +12,7 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSize>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -53,6 +57,8 @@ CompileLogPanel::CompileLogPanel(QWidget* parent) : QWidget(parent) {
     m_errors = new QListWidget(tabs);
     m_errors->setObjectName(QStringLiteral("compileErrorList"));
     m_errors->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_errors->setWordWrap(true);
+    m_errors->setSpacing(2);
     m_log = new QPlainTextEdit(tabs);
     m_log->setObjectName(QStringLiteral("compileLogText"));
     m_log->setReadOnly(true);
@@ -60,6 +66,8 @@ CompileLogPanel::CompileLogPanel(QWidget* parent) : QWidget(parent) {
     tabs->addTab(m_log, QStringLiteral("日志"));
     root->addWidget(tabs);
 
+    connect(m_errors, &QListWidget::itemClicked,
+            this, &CompileLogPanel::onErrorClicked);
     connect(m_errors, &QListWidget::itemDoubleClicked,
             this, &CompileLogPanel::onErrorDoubleClicked);
     connect(m_filter, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -73,6 +81,7 @@ void CompileLogPanel::setResult(const CompileResult& result, int lineOffset) {
     m_ok = result.ok;
     m_durationMs = result.durationMs;
     m_lineOffset = lineOffset;
+    if (m_adviceDialog) m_adviceDialog->close();
     m_log->setPlainText(result.log);
     m_rows.clear();
     m_rows.reserve(result.errors.size());
@@ -92,25 +101,36 @@ void CompileLogPanel::refreshList() {
     const QString mode = m_filter->currentData().toString();
     const QString needle = m_search->text().trimmed();
     int shown = 0;
-    for (const IssueRow& row : m_rows) {
+    for (int i = 0; i < m_rows.size(); ++i) {
+        const IssueRow& row = m_rows.at(i);
         if (mode == QStringLiteral("error") && !row.error) continue;
         if (mode == QStringLiteral("warning") && row.error) continue;
+        CompileError error;
+        error.file = row.file;
+        error.line = row.userLine + m_lineOffset;
+        error.message = row.message;
+        error.kind = row.error ? QStringLiteral("error") : QStringLiteral("warning");
+        const IssueAdvice advice = CompileIssueAdvisor::advise(error);
         if (!needle.isEmpty()) {
-            const QString haystack = QStringLiteral("%1 %2 %3")
-                                         .arg(row.message, row.file,
+            const QString haystack = QStringLiteral("%1 %2 %3 %4")
+                                         .arg(row.message, advice.translation, row.file,
                                               QString::number(row.userLine));
             if (!haystack.contains(needle, Qt::CaseInsensitive)) continue;
         }
         const QString location = row.userLine >= 1
                                      ? QStringLiteral("第 %1 行").arg(row.userLine)
-                                     : QStringLiteral("日志行 %1").arg(row.userLine + m_lineOffset);
+                                     : QStringLiteral("编译日志（无源码行号）");
         auto* item = new QListWidgetItem(
-            QStringLiteral("%1  %2  %3%4")
+            QStringLiteral("%1  %2  %3%4\n   %5：%6")
                 .arg(row.error ? QStringLiteral("×") : QStringLiteral("!"))
                 .arg(location, row.message,
-                     row.file.isEmpty() ? QString() : QStringLiteral("  [%1]").arg(row.file)));
+                     row.file.isEmpty() ? QString() : QStringLiteral("  [%1]").arg(row.file),
+                     QStringLiteral("中文"), advice.translation));
         item->setData(Qt::UserRole, row.userLine);
-        item->setToolTip(row.message);
+        item->setData(Qt::UserRole + 1, i);
+        item->setToolTip(QStringLiteral("%1\n\n%2\n\n单击查看中文解决建议")
+                             .arg(advice.translation, advice.reason));
+        item->setSizeHint(QSize(10, 56));
         m_errors->addItem(item);
         ++shown;
     }
@@ -123,10 +143,12 @@ void CompileLogPanel::refreshList() {
     m_summary->setText(QStringLiteral("%1 · %2 错误 · %3 警告 · %4 ms")
                            .arg(m_ok ? QStringLiteral("编译成功") : QStringLiteral("编译失败"))
                            .arg(errors).arg(warnings).arg(m_durationMs));
-    m_filterSummary->setText(QStringLiteral("显示 %1 / %2").arg(shown).arg(m_rows.size()));
+    m_filterSummary->setText(QStringLiteral("显示 %1 / %2 · 单击问题查看中文建议")
+                                 .arg(shown).arg(m_rows.size()));
 }
 
 void CompileLogPanel::clear() {
+    if (m_adviceDialog) m_adviceDialog->close();
     m_rows.clear();
     m_errors->clear();
     m_log->clear();
@@ -148,6 +170,34 @@ int CompileLogPanel::warningCount() const {
     int count = 0;
     for (const IssueRow& row : m_rows) if (!row.error) ++count;
     return count;
+}
+
+void CompileLogPanel::onErrorClicked(QListWidgetItem* item) {
+    if (!item) return;
+    const int index = item->data(Qt::UserRole + 1).toInt();
+    if (index < 0 || index >= m_rows.size()) return;
+    const IssueRow& row = m_rows.at(index);
+
+    CompileError error;
+    error.file = row.file;
+    error.line = row.userLine + m_lineOffset;
+    error.message = row.message;
+    error.kind = row.error ? QStringLiteral("error") : QStringLiteral("warning");
+    const IssueAdvice advice = CompileIssueAdvisor::advise(error);
+
+    if (!m_adviceDialog) {
+        m_adviceDialog = new IssueAdviceDialog(this);
+        connect(m_adviceDialog, &IssueAdviceDialog::gotoRequested, this, [this]() {
+            if (!m_adviceDialog) return;
+            const int line = m_adviceDialog->userLine();
+            if (line >= 1) emit errorActivated(line);
+            m_adviceDialog->hide();
+        });
+    }
+    m_adviceDialog->setIssue(error, row.userLine, row.file, advice);
+    m_adviceDialog->show();
+    m_adviceDialog->raise();
+    m_adviceDialog->activateWindow();
 }
 
 void CompileLogPanel::onErrorDoubleClicked(QListWidgetItem* item) {

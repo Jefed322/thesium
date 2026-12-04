@@ -15,6 +15,7 @@ class QPlainTextEdit;
 class QPushButton;
 
 namespace paper {
+class IssueAdviceDialog;
 
 /**
  * v5.8 编译问题中心：把 CompileResult 结构化错误变成可筛选、可搜索、可复制、
@@ -37,6 +38,7 @@ signals:
     void errorActivated(int userLine);
 
 private slots:
+    void onErrorClicked(QListWidgetItem* item);
     void onErrorDoubleClicked(QListWidgetItem* item);
     void refreshList();
     void copySelected();
@@ -58,6 +60,7 @@ private:
     QLineEdit* m_search = nullptr;
     QPushButton* m_copyButton = nullptr;
     QPushButton* m_gotoButton = nullptr;
+    IssueAdviceDialog* m_adviceDialog = nullptr;
     QVector<IssueRow> m_rows;
     int m_lineOffset = 0;
     bool m_ok = false;
