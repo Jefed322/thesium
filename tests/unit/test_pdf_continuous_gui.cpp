@@ -4,6 +4,7 @@
 #include <QTemporaryDir>
 #include <QPdfWriter>
 #include <QPainter>
+#include <QLabel>
 #include <QScrollBar>
 #include <QSignalSpy>
 
@@ -19,6 +20,7 @@ private slots:
     void generatesContinuousPagesAndNavigates();
     void rendersAtDevicePixelRatio();
     void reloadReturnsToFirstPage();
+    void pageLabelMatchesVisiblePageAfterGoto();
 };
 
 static QString makeThreePagePdf(const QString& path) {
@@ -111,6 +113,32 @@ void TestPdfContinuousGui::reloadReturnsToFirstPage() {
     QApplication::processEvents();
     QCOMPARE(preview.currentPage(), 1);
     QCOMPARE(verticalBar()->value(), 0);
+}
+
+void TestPdfContinuousGui::pageLabelMatchesVisiblePageAfterGoto() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = makeThreePagePdf(dir.filePath(QStringLiteral("label.pdf")));
+    paper::PdfPreview preview;
+    preview.resize(500, 420);
+    preview.show();
+    QVERIFY(preview.loadPdf(path));
+    QApplication::processEvents();
+
+    auto* label = preview.findChild<QLabel*>(QStringLiteral("pdfPageLabel"));
+    QVERIFY(label != nullptr);
+    QCOMPARE(label->text(), QStringLiteral("1 / 3"));
+
+    // 跳页会移动滚动条；滚动回调不得把页码改回视口中心碰巧落在的上一页。
+    preview.gotoPage(2);
+    QApplication::processEvents();
+    QCOMPARE(preview.currentPage(), 2);
+    QCOMPARE(label->text(), QStringLiteral("2 / 3"));
+
+    preview.gotoPage(3);
+    QApplication::processEvents();
+    QCOMPARE(preview.currentPage(), 3);
+    QCOMPARE(label->text(), QStringLiteral("3 / 3"));
 }
 
 QTEST_MAIN(TestPdfContinuousGui)

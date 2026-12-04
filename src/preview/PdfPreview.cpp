@@ -277,19 +277,18 @@ void PdfPreview::updateToolbar() {
 }
 
 void PdfPreview::onScrollChanged() {
+    if (m_updatingScroll) return;  // 程序性跳页不得被滚动回调覆盖
     if (pageCount() <= 0 || m_pages.isEmpty()) return;
-    // viewport 与 pagesHost 无直接父子关系，用 scrollBar 值推算视口中心（host 坐标）。
-    const int centerY = m_scroll->verticalScrollBar()->value()
-                        + m_scroll->viewport()->height() / 2;
-    int best = 1;
-    int bestDist = INT_MAX;
+    // 以视口顶部所在页为准：跳页定位到某页顶端时，视口中心可能仍落在上一页，
+    // 用中心判定会把刚跳转到的页码错误改回上一页（截图中的 1/5 却显示第 2 页）。
+    const int topY = m_scroll->verticalScrollBar()->value();
+    int best = m_pages.size();
     for (int i = 0; i < m_pages.size(); ++i) {
         const QPoint pos = m_pages.at(i)->mapTo(m_pagesHost, QPoint(0, 0));
-        const int pageCenter = pos.y() + m_pages.at(i)->height() / 2;
-        const int dist = qAbs(pageCenter - centerY);
-        if (dist < bestDist) {
-            bestDist = dist;
+        const int pageBottom = pos.y() + m_pages.at(i)->height();
+        if (pageBottom > topY) {
             best = i + 1;
+            break;
         }
     }
     if (best != m_currentPage) {
