@@ -26,6 +26,15 @@ QString defaultMirrorUrl()
     return QStringLiteral("https://relay.fullyjustified.net/default_bundle.tar");
 }
 
+/** 识别 "D:/"、"C:////" 这类 Windows 盘根写法；跨平台生效，避免非 Windows 上漏判。 */
+bool looksLikeWindowsDriveRoot(const QString& configured)
+{
+    const QString path = QDir::cleanPath(configured.trimmed());
+    if (path.size() != 3) return false;
+    return path.at(0).isLetter() && path.at(1) == QLatin1Char(':')
+        && (path.at(2) == QLatin1Char('/') || path.at(2) == QLatin1Char('\\'));
+}
+
 /** 目录不存在时，向上找到第一个存在的父目录，用于判断可写性与磁盘余量。 */
 QString nearestExistingParent(const QString& path)
 {
@@ -168,13 +177,13 @@ bool bundleCacheConfiguredAsRoot(const QString& configured)
     const QString trimmed = configured.trimmed();
     if (trimmed.isEmpty()) return false;
     // 用户手填常出现 "D:\\\\"、"C://" 这类写法，先归一化再判根。
-    return QDir(QDir::cleanPath(trimmed)).isRoot();
+    return QDir(QDir::cleanPath(trimmed)).isRoot() || looksLikeWindowsDriveRoot(trimmed);
 }
 
 QString effectiveBundleCacheDir(const QString& configured)
 {
     const QString trimmed = configured.trimmed();
-    if (trimmed.isEmpty() || QDir(trimmed).isRoot()) {
+    if (trimmed.isEmpty() || bundleCacheConfiguredAsRoot(trimmed)) {
         // 盘根显然不是缓存目录：既不该往里写，也不该为「已占用多少」扫整个磁盘。
         return QDir::cleanPath(defaultTectonicCacheDir());
     }
