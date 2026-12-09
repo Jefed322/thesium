@@ -34,6 +34,6 @@ if (-not $remote) {
 Write-Host ''
 Write-Host 'Next steps:'
 Write-Host '1. Open https://github.com/<owner>/<repo> and confirm the source is public.'
-Write-Host '2. Create a v6.1.0 tag and push it to trigger .github/workflows/release-signpath.yml.'
+Write-Host '2. Create a v6.1.1 tag and push it to trigger .github/workflows/release-signpath.yml.'
 Write-Host '3. Apply at https://signpath.org/apply using docs/SIGNPATH_APPLICATION.md.'
 Write-Host '4. The application form has a reCAPTCHA; it must be submitted by a human.'

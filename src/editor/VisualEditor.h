@@ -98,6 +98,7 @@ signals:
     void insertCitationRequested();
 
 protected:
+    bool event(QEvent* e) override;
     bool eventFilter(QObject* obj, QEvent* e) override;
     void mousePressEvent(QMouseEvent* e) override;
     void mouseMoveEvent(QMouseEvent* e) override;
@@ -116,6 +117,8 @@ private:
     void syncDocumentToSource();
     void emitCursorNodeIfChanged();
     void applySpellCheckMarks();
+    /** 在 keyPress/ShortcutOverride 中直接处理 Office 式格式快捷键。 */
+    bool handleFormatShortcut(QKeyEvent* e);
     /** 计算视图 position 对应的源码区间；protected 节点返回 false。 */
     bool mapViewRangeToSource(int viewPos, int viewLen,
                               int* srcPos, int* srcRemoved) const;

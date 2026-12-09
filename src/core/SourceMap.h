@@ -21,6 +21,8 @@ struct Anchor {
     int viewEnd = 0;
     RenderKind kind = RenderKind::Opaque;
     NodeType type = NodeType::Text;   // 供可视化视图按语义应用样式（标题/强调/公式等）
+    /** 仅用于段落对齐（center/flushleft 等外壳），不参与文本插入与节点命中。 */
+    bool formattingOnly = false;
 };
 
 /**

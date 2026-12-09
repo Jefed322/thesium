@@ -167,7 +167,7 @@ NodeCapability NodeEditor::capability(const AstNode* node, const QString& source
         c.env = node->meta.value(QStringLiteral("env")).toString();
         c.propertiesEditable = true;
         c.properties = {QStringLiteral("envSpec")};
-        c.reason = QStringLiteral("表格对象：双击可修改列格式；单元格内容请在源码模式编辑");
+        c.reason = QStringLiteral("表格对象：双击可修改列格式；单元格内容请在代码模式编辑");
         break;
 
     case NodeType::Image:
@@ -181,7 +181,7 @@ NodeCapability NodeEditor::capability(const AstNode* node, const QString& source
 
     case NodeType::Styled:
         c.kind = NodeEditKind::Emphasis;
-        c.reason = QStringLiteral("字号/颜色由格式工具栏管理；也可在源码模式直接编辑");
+        c.reason = QStringLiteral("字号/颜色由格式工具栏管理；也可在代码模式直接编辑");
         break;
 
     case NodeType::Opaque:
@@ -294,11 +294,11 @@ NodeEdit NodeEditor::replaceRaw(const QString& source, const AstNode* node,
         return e;
     }
     if (newRaw.isEmpty()) {
-        e.error = QStringLiteral("原始 LaTeX 片段不能为空；如需删除请使用源码模式。");
+        e.error = QStringLiteral("原始 LaTeX 片段不能为空；如需删除请使用代码模式。");
         return e;
     }
     if (newRaw.size() > 65536) {
-        e.error = QStringLiteral("片段超过 64K 字符，请在源码模式编辑。");
+        e.error = QStringLiteral("片段超过 64K 字符，请在代码模式编辑。");
         return e;
     }
     if (newRaw.contains(QStringLiteral("\\begin{document}")) ||
@@ -326,13 +326,13 @@ NodeEdit NodeEditor::removeNode(const QString& source, const AstNode* node) {
     e.targetNodeId = node ? node->id : QString();
     e.label = QStringLiteral("visual-remove-cite");
     if (!node || node->type != NodeType::Cite) {
-        e.error = QStringLiteral("只有引用节点可以通过此入口删除；其他节点请在源码模式处理。");
+        e.error = QStringLiteral("只有引用节点可以通过此入口删除；其他节点请在代码模式处理。");
         return e;
     }
     const QString raw = source.mid(node->start, node->end - node->start);
     if (!raw.contains(QLatin1Char('{')) || !raw.contains(QLatin1Char('}')) ||
         !rawBracesBalanced(raw)) {
-        e.error = QStringLiteral("引用片段花括号不完整，已阻止删除；请在源码模式检查。");
+        e.error = QStringLiteral("引用片段花括号不完整，已阻止删除；请在代码模式检查。");
         return e;
     }
     e.ok = true;
@@ -420,7 +420,7 @@ QVector<NodeEdit> NodeEditor::setProperty(const QString& source, const AstNode* 
             NodeEdit e;
             e.ok = false;
             e.targetNodeId = node->id;
-            e.error = QStringLiteral("Citation keys 不能为空；如需删除引用请使用「删除引用」按钮或源码模式。");
+            e.error = QStringLiteral("Citation keys 不能为空；如需删除引用请使用「删除引用」按钮或代码模式。");
             result.append(e);
             return result;
         }

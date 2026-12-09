@@ -307,7 +307,7 @@ void SourceMap::renderNode(const AstNode::Ptr& node, EmitContext& ctx) const {
         const QString env = node->meta.value(QStringLiteral("env")).toString();
         const int viewStart = ctx.charCursor;
         // 所有环境外壳（\\begin/\\end）在类 Word 视图中都不显示，
-        // 只呈现环境内容；源码仍完整保留，可在源码模式编辑。
+        // 只呈现环境内容；源码仍完整保留，可在代码模式编辑。
         for (const auto& c : node->children) renderNode(c, ctx);
         // 记录覆盖范围，供可视化视图按环境设置段落对齐。
         if (env == QStringLiteral("center") || env == QStringLiteral("flushleft") ||
@@ -317,6 +317,7 @@ void SourceMap::renderNode(const AstNode::Ptr& node, EmitContext& ctx) const {
             a.viewEnd = ctx.charCursor;
             a.kind = RenderKind::Text;
             a.type = t;
+            a.formattingOnly = true;  // 只标记对齐范围，内容由子节点负责渲染
             ctx.proj.anchors.insert(node->id, a);
         }
         break;

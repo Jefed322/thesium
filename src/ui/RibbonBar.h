@@ -39,7 +39,7 @@ public:
     QAction* action(const QString& objectName) const;
     QComboBox* comboBox(const QString& objectName) const;
 
-    /** 源码模式且对照窗格收起时灰显纯文字格式控件。 */
+    /** 代码模式且对照窗格收起时灰显纯文字格式控件。 */
     void setSourceMode(bool sourceMode);
     void setCurrentTab(int index);
     int currentTab() const;

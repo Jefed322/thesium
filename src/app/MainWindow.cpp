@@ -98,7 +98,6 @@
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QSettings>
-#include <QShortcut>
 #include <QUrl>
 #include <QSignalBlocker>
 #include <QStandardPaths>
@@ -707,18 +706,20 @@ QString MainWindow::buildWorkDir() const {
 }
 
 void MainWindow::createActions() {
-    m_actSource = new QAction(QStringLiteral("源码模式"), this);
+    m_actSource = new QAction(QStringLiteral("代码模式"), this);
     m_actSource->setCheckable(true);
     m_actSource->setChecked(true);
+    m_actSource->setToolTip(QStringLiteral("直接编辑 LaTeX 源码：公式、命令与导言区最准确"));
     connect(m_actSource, &QAction::triggered, this, [this]() { setViewMode(0); });
 
-    m_actVisual = new QAction(QStringLiteral("可视化模式"), this);
+    m_actVisual = new QAction(QStringLiteral("排版模式"), this);
     m_actVisual->setCheckable(true);
+    m_actVisual->setToolTip(QStringLiteral("Word 式所见即所得编辑：正文、标题与段落格式"));
     connect(m_actVisual, &QAction::triggered, this, [this]() { setViewMode(1); });
 
-    m_actToggleCompare = new QAction(QStringLiteral("收起/展开可视化对照"), this);
+    m_actToggleCompare = new QAction(QStringLiteral("收起/展开排版对照"), this);
     m_actToggleCompare->setCheckable(true);
-    m_actToggleCompare->setToolTip(QStringLiteral("在源码模式下收起或展开下方可视化对照窗格"));
+    m_actToggleCompare->setToolTip(QStringLiteral("在代码模式下收起或展开下方排版对照窗格"));
     connect(m_actToggleCompare, &QAction::triggered, this, &MainWindow::onToggleComparePane);
 
     m_actTriPane = new QAction(QStringLiteral("源码 + PDF 分屏"), this);
@@ -1093,11 +1094,11 @@ void MainWindow::createActions() {
     connect(fidelity, &QAction::triggered, this, &MainWindow::onFidelityCheck);
 
     // 视图：模式 / 对照窗格
-    QAction* sourceMode = m_ribbonBar->addAction(5, QStringLiteral("视图"), QStringLiteral("源码模式"),
+    QAction* sourceMode = m_ribbonBar->addAction(5, QStringLiteral("视图"), QStringLiteral("代码模式"),
                                                  QStringLiteral("viewSource"), true);
     sourceMode->setChecked(true);
     connect(sourceMode, &QAction::triggered, this, [this]() { setViewMode(0); });
-    QAction* visualMode = m_ribbonBar->addAction(5, QStringLiteral("视图"), QStringLiteral("可视化模式"),
+    QAction* visualMode = m_ribbonBar->addAction(5, QStringLiteral("视图"), QStringLiteral("排版模式"),
                                                  QStringLiteral("viewVisual"), true);
     connect(visualMode, &QAction::triggered, this, [this]() { setViewMode(1); });
     QAction* showInSource = m_ribbonBar->addAction(5, QStringLiteral("视图"),
@@ -1111,25 +1112,8 @@ void MainWindow::createLayout() {
     m_sourceEditor = new paper::SourceEditor(this);
     m_visualEditor = new paper::VisualEditor(this);
 
-    // Office 常用快捷键：仅可视化视图有焦点时生效，避免源码模式误触发。
-    auto addFmtShortcut = [this](const QString& key, paper::VisualEditor::FormatKind kind) {
-        auto* sc = new QShortcut(QKeySequence(key), m_visualEditor);
-        sc->setContext(Qt::WidgetShortcut);
-        connect(sc, &QShortcut::activated, this,
-                [this, kind]() { m_visualEditor->applyFormat(kind); });
-    };
-    addFmtShortcut(QStringLiteral("Ctrl+B"), paper::VisualEditor::FormatKind::Bold);
-    addFmtShortcut(QStringLiteral("Ctrl+I"), paper::VisualEditor::FormatKind::Italic);
-    addFmtShortcut(QStringLiteral("Ctrl+U"), paper::VisualEditor::FormatKind::Underline);
-    addFmtShortcut(QStringLiteral("Ctrl+1"), paper::VisualEditor::FormatKind::H1);
-    addFmtShortcut(QStringLiteral("Ctrl+2"), paper::VisualEditor::FormatKind::H2);
-    addFmtShortcut(QStringLiteral("Ctrl+3"), paper::VisualEditor::FormatKind::H3);
-    addFmtShortcut(QStringLiteral("Ctrl+L"), paper::VisualEditor::FormatKind::AlignLeft);
-    addFmtShortcut(QStringLiteral("Ctrl+E"), paper::VisualEditor::FormatKind::AlignCenter);
-    addFmtShortcut(QStringLiteral("Ctrl+R"), paper::VisualEditor::FormatKind::AlignRight);
-    addFmtShortcut(QStringLiteral("Ctrl+Shift+7"), paper::VisualEditor::FormatKind::Bullet);
-    addFmtShortcut(QStringLiteral("Ctrl+Shift+8"), paper::VisualEditor::FormatKind::Number);
-
+    // Office 格式快捷键由 VisualEditor 自己处理：QTextEdit 会抢占 Ctrl+E 等
+    // ShortcutOverride，父窗口 QShortcut 在真实输入时并不可靠。
     connect(m_visualEditor, &QTextEdit::selectionChanged,
             this, &MainWindow::updateFormatToolbarState);
     connect(m_visualEditor, &QTextEdit::cursorPositionChanged,
@@ -2608,8 +2592,8 @@ void MainWindow::onRedo() {
 void MainWindow::updateModeLabel() {
     paper::DocumentModel* model = activeModel();
     const bool sourceMode = activeController()->mode() == paper::EditMode::Source;
-    const QString modeText = sourceMode ? QStringLiteral("源码模式")
-                                        : QStringLiteral("可视化模式");
+    const QString modeText = sourceMode ? QStringLiteral("代码模式")
+                                        : QStringLiteral("排版模式");
     const int nodeCount = model->ast() ? model->ast()->children.size() : 0;
     setStatus(QStringLiteral("当前：%1　节点：%2　字符：%3")
                   .arg(modeText)
@@ -2661,7 +2645,7 @@ bool MainWindow::checkHealthQuiet() {
         }
     }
     for (const QString& empty : report.emptyCitations) {
-        details << QStringLiteral("空引用 %1（请在源码模式删除）").arg(empty);
+        details << QStringLiteral("空引用 %1（请在代码模式删除）").arg(empty);
     }
     m_citeErrorLines = lines;
     m_lastMissingDetails = details;
@@ -2737,7 +2721,7 @@ void MainWindow::onFixCitations() {
     }
     if (report.missing.isEmpty()) {
         QMessageBox::information(this, QStringLiteral("引用健康"),
-            QStringLiteral("未发现断链 key，但存在 %1 条空引用：\n%2\n\n请在源码模式删除这些命令。")
+            QStringLiteral("未发现断链 key，但存在 %1 条空引用：\n%2\n\n请在代码模式删除这些命令。")
                 .arg(report.emptyCitations.size())
                 .arg(report.emptyCitations.mid(0, 12).join(QStringLiteral("\n"))));
         return;

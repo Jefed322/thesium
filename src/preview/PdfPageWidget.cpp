@@ -21,8 +21,10 @@ PdfPageWidget::PdfPageWidget(QSharedPointer<QPdfDocument> document, int page,
 
 QSize PdfPageWidget::logicalSize() const {
     if (!m_document || m_page < 1 || m_page > m_document->pageCount()) return QSize();
-    QSizeF pt = m_document->pagePointSize(m_page);
-    if (pt.isEmpty() && m_page != 1) pt = m_document->pagePointSize(1); // 兜底：个别页元数据缺失
+    // QPdfDocument 的页面索引是 0-based；预览对外仍使用 1-based 页码。
+    const int docPage = m_page - 1;
+    QSizeF pt = m_document->pagePointSize(docPage);
+    if (pt.isEmpty() && docPage != 0) pt = m_document->pagePointSize(0); // 兜底：个别页元数据缺失
     if (pt.isEmpty()) return QSize();
     return QSize(qMax(1, qRound(pt.width() * m_scale)),
                  qMax(1, qRound(pt.height() * m_scale)));
@@ -30,11 +32,12 @@ QSize PdfPageWidget::logicalSize() const {
 
 QImage PdfPageWidget::thumbnail(int width) const {
     if (!m_document || m_page < 1 || m_page > m_document->pageCount()) return QImage();
-    QSizeF pt = m_document->pagePointSize(m_page);
-    if (pt.isEmpty() && m_page != 1) pt = m_document->pagePointSize(1);
+    const int docPage = m_page - 1;
+    QSizeF pt = m_document->pagePointSize(docPage);
+    if (pt.isEmpty() && docPage != 0) pt = m_document->pagePointSize(0);
     if (pt.isEmpty()) return QImage();
     const int h = qMax(1, qRound(width * pt.height() / pt.width()));
-    return m_document->render(m_page, QSize(width, h));
+    return m_document->render(docPage, QSize(width, h));
 }
 
 void PdfPageWidget::setScale(qreal scale) {
@@ -72,7 +75,7 @@ void PdfPageWidget::ensureCache() {
 
     const QSize pixels(qMax(1, qRound(logical.width() * dpr)),
                        qMax(1, qRound(logical.height() * dpr)));
-    QImage img = m_document->render(m_page, pixels);
+    QImage img = m_document->render(m_page - 1, pixels);
     if (img.isNull()) return;
     img.setDevicePixelRatio(dpr);
     m_cache = img;

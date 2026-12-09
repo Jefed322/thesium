@@ -52,6 +52,7 @@ QString projectionAsDocumentText(const Projection& p) {
     QVector<Range> ranges;
     for (auto it = p.anchors.constBegin(); it != p.anchors.constEnd(); ++it) {
         const Anchor& a = it.value();
+        if (a.formattingOnly) continue;
         if (a.viewEnd > a.viewStart) ranges.append({a.viewStart, a.viewEnd, a.kind});
     }
     std::sort(ranges.begin(), ranges.end(),
@@ -79,7 +80,7 @@ VisualEditor::VisualEditor(QWidget* parent)
     m_fragmentObject = new LatexFragmentObject(this);
     document()->documentLayout()->registerHandler(
         LatexFragmentObject::ObjectType, m_fragmentObject);
-    // 类 Word 阅读基线：正文 11pt + 跨端中文字体栈（源码模式仍为 10pt 等宽）
+    // 类 Word 阅读基线：正文 11pt + 跨端中文字体栈（代码模式仍为 10pt 等宽）
     QFont bodyFont;
     bodyFont.setFamilies(theme::UiFonts);
     bodyFont.setPointSize(11);
@@ -194,7 +195,7 @@ void VisualEditor::renderProjection(int projPosHint) {
     QVector<Point> points;
     for (auto it = p.anchors.constBegin(); it != p.anchors.constEnd(); ++it) {
         const Anchor& a = it.value();
-        if (a.viewEnd > a.viewStart) {
+        if (!a.formattingOnly && a.viewEnd > a.viewStart) {
             points.append({a.viewStart, it.key(), a.kind, a.type});
         }
     }
@@ -317,7 +318,7 @@ void VisualEditor::renderProjection(int projPosHint) {
                        !objectSource.contains(QLatin1Char('\\')) &&
                        !objectSource.contains(QLatin1Char('{')) &&
                        !objectSource.contains(QLatin1Char('[')) &&
-                       !objectSource.contains(QLatin1Char('↪'))) {
+                       !objectSource.contains(QChar(0x21AA))) {
                 // \TeX / \LaTeX 等已知文本命令的呈现文本：纯文本，不套源码芯片。
                 kind = QStringLiteral("inline-text");
             }
@@ -383,6 +384,8 @@ void VisualEditor::renderProjection(int projPosHint) {
             ? bodyMetrics.horizontalAdvance(QStringLiteral("中")) * m_firstLineIndentChars
             : 0.0;
         bf.setTextIndent(indent);
+        // 全量重投影时先回到默认左对齐，避免移除 center 环境后残留旧对齐。
+        bf.setAlignment(Qt::AlignLeft);
         if (node && node->type == NodeType::Image) bf.setAlignment(Qt::AlignHCenter);
         bc.setBlockFormat(bf);
     }
@@ -403,8 +406,10 @@ void VisualEditor::renderProjection(int projPosHint) {
 
         const int from = m_projToView.value(a.viewStart, a.viewStart);
         const int to = m_projToView.value(a.viewEnd - 1, from);
-        for (QTextBlock b = document()->begin(); b.isValid(); b = b.next()) {
-            if (b.position() < from || b.position() > to) continue;
+        // 从包含 from 的块开始：环境起点可能落在段落内部（例如 \n 之后），
+        // 若只比较 block.position() >= from，会把真正承载文字的块漏掉。
+        QTextBlock b = document()->findBlock(from);
+        for (; b.isValid() && b.position() <= to; b = b.next()) {
             QTextCursor bc(b);
             QTextBlockFormat bf = bc.blockFormat();
             bf.setAlignment(align);
@@ -692,7 +697,9 @@ bool VisualEditor::mapViewRangeToSource(int viewPos, int viewLen,
     const int s0 = p.viewToSource.value(startProj, 0);
     const int s1 = p.viewToSource.value(endProj, s0);
     *srcPos = s0;
-    *srcRemoved = qMax(0, s1 - s0);
+    // endProj 是选区最后一个可见字符（inclusive），对应源码也要包含该字符本身。
+    // 旧实现用 s1 - s0，会把选区末字符漏掉；复制/加粗/着色都会表现成“少一个字”。
+    *srcRemoved = qBound(0, s1 - s0 + 1, int(p.sourceToView.size()) - 1 - s0);
     return true;
 }
 
@@ -807,7 +814,7 @@ QString VisualEditor::nodeIdAtViewPos(int viewPos) const {
     int bestPriority = -1;
     for (auto it = p.anchors.constBegin(); it != p.anchors.constEnd(); ++it) {
         const Anchor& a = it.value();
-        if (a.viewStart <= projPos && projPos < a.viewEnd) {
+        if (!a.formattingOnly && a.viewStart <= projPos && projPos < a.viewEnd) {
             const int priority = a.kind == RenderKind::Text ? 3
                                  : a.kind == RenderKind::Placeholder ? 2 : 1;
             if (priority > bestPriority) {
@@ -1199,7 +1206,80 @@ void VisualEditor::showWordContextMenu(const QPoint& viewportPos, const QPoint& 
     }
 }
 
+namespace {
+
+bool formatKindForKey(const QKeyEvent* e, VisualEditor::FormatKind* kind) {
+    if (!kind || !(e->modifiers() & Qt::ControlModifier)
+        || (e->modifiers() & Qt::AltModifier)) {
+        return false;
+    }
+    const bool shift = e->modifiers() & Qt::ShiftModifier;
+    switch (e->key()) {
+    case Qt::Key_B: if (!shift) { *kind = VisualEditor::FormatKind::Bold; return true; } break;
+    case Qt::Key_I: if (!shift) { *kind = VisualEditor::FormatKind::Italic; return true; } break;
+    case Qt::Key_U: if (!shift) { *kind = VisualEditor::FormatKind::Underline; return true; } break;
+    case Qt::Key_1: if (!shift) { *kind = VisualEditor::FormatKind::H1; return true; } break;
+    case Qt::Key_2: if (!shift) { *kind = VisualEditor::FormatKind::H2; return true; } break;
+    case Qt::Key_3: if (!shift) { *kind = VisualEditor::FormatKind::H3; return true; } break;
+    case Qt::Key_L: if (!shift) { *kind = VisualEditor::FormatKind::AlignLeft; return true; } break;
+    case Qt::Key_E: if (!shift) { *kind = VisualEditor::FormatKind::AlignCenter; return true; } break;
+    case Qt::Key_R: if (!shift) { *kind = VisualEditor::FormatKind::AlignRight; return true; } break;
+    case Qt::Key_7:
+        if (shift) { *kind = VisualEditor::FormatKind::Bullet; return true; }
+        break;
+    case Qt::Key_8:
+    case Qt::Key_Asterisk:
+        if (shift) { *kind = VisualEditor::FormatKind::Number; return true; }
+        break;
+    default:
+        break;
+    }
+    return false;
+}
+
+} // namespace
+
+bool VisualEditor::handleFormatShortcut(QKeyEvent* e) {
+    if ((e->modifiers() & Qt::ControlModifier) && !(e->modifiers() & Qt::AltModifier)) {
+        const bool shift = e->modifiers() & Qt::ShiftModifier;
+        if (e->key() == Qt::Key_Z && !shift) {
+            emit undoRequested();
+            return true;
+        }
+        if (e->key() == Qt::Key_Y || (e->key() == Qt::Key_Z && shift)) {
+            emit redoRequested();
+            return true;
+        }
+    }
+    FormatKind kind;
+    if (!formatKindForKey(e, &kind)) return false;
+    applyFormat(kind);
+    return true;
+}
+
+bool VisualEditor::event(QEvent* e) {
+    // QTextEdit 会把 Ctrl+E、Ctrl+Z 等解释为光标移动/本地撤销并接受
+    // ShortcutOverride，导致父窗口动作收不到按键；这里声明由编辑器自己处理。
+    if (e->type() == QEvent::ShortcutOverride) {
+        auto* ke = static_cast<QKeyEvent*>(e);
+        FormatKind kind;
+        const bool history = (ke->modifiers() & Qt::ControlModifier)
+            && !(ke->modifiers() & Qt::AltModifier)
+            && (ke->key() == Qt::Key_Z || ke->key() == Qt::Key_Y);
+        if (history || formatKindForKey(ke, &kind)) {
+            ke->accept();
+            return true;
+        }
+    }
+    return QTextEdit::event(e);
+}
+
 void VisualEditor::keyPressEvent(QKeyEvent* e) {
+    if (handleFormatShortcut(e)) {
+        e->accept();
+        emitCursorNodeIfChanged();
+        return;
+    }
     if (e->key() == Qt::Key_F2) {
         const QString id = nodeIdAtViewPos(textCursor().position());
         if (!id.isEmpty()) {
@@ -1218,7 +1298,7 @@ void VisualEditor::keyPressEvent(QKeyEvent* e) {
 
 void VisualEditor::inputMethodEvent(QInputMethodEvent* e) {
     // 中文输入法预编辑期间，QTextDocument 会反复插入/撤回候选文本。
-    // 若此时回写并重渲染，会直接打断组字，表现为「可视化模式无法输入中文」。
+    // 若此时回写并重渲染，会直接打断组字，表现为「排版模式无法输入中文」。
     const bool wasComposing = m_imeComposing;
     m_imeComposing = !e->preeditString().isEmpty();
     QTextEdit::inputMethodEvent(e);

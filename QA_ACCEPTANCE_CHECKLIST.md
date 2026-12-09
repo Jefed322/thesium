@@ -192,3 +192,15 @@ $env:PAPERSTUDIO_S3_SECRET_KEY = '<secret>'
 | 13.9 | 设置 → 编译与引擎 | 可切换 Tectonic / 外部 XeLaTeX、UTF-8 / GB18030；编译状态显示实际引擎 | | 测试 `settings_engine` |
 | 13.10 | 源码编辑器输入 `\begin{figure}` 后回车 | 自动缩进一级环境；补全/折叠/实时诊断不干扰输入 | | 测试 `editor_ide_core` |
 
+## 14. 6.1.1 回归验收项（预览首面与排版模式）
+
+| # | 步骤 | 预期结果 | 判定 | 备注 |
+|---|---|---|---|---|
+| 14.1 | 编译一份多页论文，观察 PDF 预览第一屏 | 第一页标题/摘要完整显示，页码为 `1 / N` | | 测试 `pdf_continuous_gui` |
+| 14.2 | 滚动到末页 | 末页有内容，不出现空白页 | | 测试 `pdf_continuous_gui` |
+| 14.3 | 菜单/ Ribbon 查看模式名称 | 显示「代码模式」「排版模式」，提示文案对应正确 | | |
+| 14.4 | 排版模式选中两个汉字按 `Ctrl+B` | 两个汉字均被 `\textbf{}` 包裹 | | 测试 `visual_actions` |
+| 14.5 | 排版模式光标置于段落按 `Ctrl+E` | 源码出现 `\begin{center}`，视图居中，正文不重复 | | 测试 `visual_actions` |
+| 14.6 | 再次按 `Ctrl+E` 或点击「居中」 | `center` 外壳移除，恢复左对齐 | | 测试 `visual_actions` |
+| 14.7 | 排版模式输入文字后按 `Ctrl+Z` / `Ctrl+Y` | 源码与视图同步撤销/重做，不出现投影错乱 | | 测试 `visual_actions` |
+

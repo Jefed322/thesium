@@ -177,7 +177,7 @@ AppConfig AppConfig::loadFrom(QSettings& settings) {
                                              config.updateCheckHours).toInt();
     config.editorSplitRatio = settings.value(QStringLiteral("layout/editorSplitRatio"),
                                              config.editorSplitRatio).toString();
-    // v5.1 的 viewMode=2（对照分屏）迁移为 v5.2 源码模式（源码 + 可视化对照）。
+    // v5.1 的 viewMode=2（对照分屏）迁移为 v5.2 代码模式（源码 + 可视化对照）。
     const int rawViewMode = settings.value(QStringLiteral("layout/viewMode"),
                                            config.viewMode).toInt();
     config.viewMode = (rawViewMode == 0 || rawViewMode == 1) ? rawViewMode : 0;

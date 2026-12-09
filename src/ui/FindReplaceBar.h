@@ -10,7 +10,7 @@ class QPushButton;
 
 namespace paper {
 
-/** 可视化模式的查找/替换条，复用于 Word 壳导航区。 */
+/** 排版模式的查找/替换条，复用于 Word 壳导航区。 */
 class FindReplaceBar : public QWidget {
     Q_OBJECT
 

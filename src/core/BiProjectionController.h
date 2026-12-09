@@ -19,10 +19,10 @@ public:
 
     EditMode mode() const { return m_mode; }
 
-    /** 切到源码模式：保留当前视图光标映射后的源码位置。 */
+    /** 切到代码模式：保留当前视图光标映射后的源码位置。 */
     int switchToSource(int viewCursorPos);
 
-    /** 切到可视化模式：保留当前源码光标映射后的视图位置。 */
+    /** 切到排版模式：保留当前源码光标映射后的视图位置。 */
     int switchToVisual(int sourceCursorPos);
 
     /** 源码视图编辑后调用：同步投影并给出应恢复的视图光标。 */

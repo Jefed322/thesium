@@ -132,7 +132,7 @@ int PdfPreview::pageCount() const { return m_document->pageCount(); }
 
 qreal PdfPreview::pageScale() const {
     if (m_document->pageCount() <= 0) return 1.0;
-    const QSizeF pt = m_document->pagePointSize(1);
+    const QSizeF pt = m_document->pagePointSize(0);
     if (pt.isEmpty()) return 1.0;
     const int availW = qMax(120, m_scroll ? m_scroll->viewport()->width() - 32 : width() - 32);
     const qreal base = m_fitWidth ? qreal(availW) / pt.width()

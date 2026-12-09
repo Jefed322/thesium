@@ -2,6 +2,17 @@
 
 > 品牌更名：2026-11-28 起对外展示名由 PaperStudio 改为 **Thesium**。技术标识（公网域名、环境变量、qrc alias、资产文件名）与历史版本记录保持不变。
 
+## 6.1.1 预览首面与排版模式修复（2026-12-09）
+
+修复 6.1.0 用户反馈的两个高频问题，并补上排版模式的快捷键与选区回归。
+
+- **PDF 预览首面缺失**：`QPdfDocument` 的页面索引是 0-based，而 `PdfPageWidget`/`pageScale` 一直按 1-based 传入；结果是第 1 个预览页渲染了 PDF 第 2 页，真正第 1 页从未显示，最后一页还可能空白。现统一在文档边界转换为 `page - 1`，并新增整页颜色测试锁定「第 1 个预览页 = PDF 第 1 页」。
+- **模式更名**：`源码模式` → `代码模式`，`可视化模式` → `排版模式`；菜单、Ribbon、状态栏、错误提示与工具提示同步更新，并补充两种模式的适用场景说明。
+- **排版模式快捷键**：改为在 `VisualEditor` 内直接处理 `Ctrl+B/I/U`、`Ctrl+1/2/3`、`Ctrl+L/E/R`、`Ctrl+Shift+7/8`，避免 `QTextEdit` 抢占 `ShortcutOverride` 导致父窗口 `QShortcut` 失效；`Ctrl+Z/Y` 显式转发到 `DocumentModel` 的撤销/重做，避免本地文本撤销破坏投影。
+- **居中失灵与重复段落**：`center`/`flushleft`/`flushright` 外壳的锚点改为 `formattingOnly`，不再参与文本插入与节点命中；同时按「包含环境起点的文本块」设置段落对齐，修复点击居中后正文重复、对齐不生效或无法取消的问题。
+- **选区末字符丢失**：`mapViewRangeToSource()` 的 inclusive 末端改为 `s1 - s0 + 1`，修复选中两个字只加粗一个字、复制/剪切少最后一个字符的问题。
+- **测试**：新增 `visual_actions` 7 项与 PDF 首面颜色测试 2 项；全量 ctest 60/60 通过。
+
 ## 6.1.0 EndNote + TeXstudio 综合集成（2026-12-04）
 
 把 EndNote 教学页中的文献管理能力与 TeXstudio 的完整 IDE 能力按「等价映射」嵌入 Thesium，不复制专有 UI，不绕过数据库权限。
