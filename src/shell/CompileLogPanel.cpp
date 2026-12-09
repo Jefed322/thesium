@@ -6,6 +6,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -14,6 +16,7 @@
 #include <QPushButton>
 #include <QSize>
 #include <QTabWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace paper {
@@ -41,6 +44,12 @@ CompileLogPanel::CompileLogPanel(QWidget* parent) : QWidget(parent) {
     m_search->setPlaceholderText(QStringLiteral("搜索问题（消息 / 文件 / 行号）"));
     m_copyButton = new QPushButton(QStringLiteral("复制问题"), this);
     m_copyButton->setObjectName(QStringLiteral("compileIssueCopy"));
+    m_copyLogButton = new QPushButton(QStringLiteral("复制日志"), this);
+    m_copyLogButton->setObjectName(QStringLiteral("compileLogCopy"));
+    m_copyLogButton->setToolTip(QStringLiteral("复制完整编译日志（不截断）"));
+    m_openLogButton = new QPushButton(QStringLiteral("打开日志文件"), this);
+    m_openLogButton->setObjectName(QStringLiteral("compileLogOpenFile"));
+    m_openLogButton->setEnabled(false);
     m_gotoButton = new QPushButton(QStringLiteral("定位"), this);
     m_gotoButton->setObjectName(QStringLiteral("compileIssueGoto"));
     m_filterSummary = new QLabel(this);
@@ -49,11 +58,14 @@ CompileLogPanel::CompileLogPanel(QWidget* parent) : QWidget(parent) {
     toolbar->addWidget(m_search, 1);
     toolbar->addWidget(m_gotoButton);
     toolbar->addWidget(m_copyButton);
+    toolbar->addWidget(m_copyLogButton);
+    toolbar->addWidget(m_openLogButton);
     toolbar->addWidget(m_filterSummary);
     root->addLayout(toolbar);
 
     auto* tabs = new QTabWidget(this);
     tabs->setObjectName(QStringLiteral("compileLogTabs"));
+    m_tabs = tabs;
     m_errors = new QListWidget(tabs);
     m_errors->setObjectName(QStringLiteral("compileErrorList"));
     m_errors->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -74,6 +86,8 @@ CompileLogPanel::CompileLogPanel(QWidget* parent) : QWidget(parent) {
             this, &CompileLogPanel::refreshList);
     connect(m_search, &QLineEdit::textChanged, this, &CompileLogPanel::refreshList);
     connect(m_copyButton, &QPushButton::clicked, this, &CompileLogPanel::copySelected);
+    connect(m_copyLogButton, &QPushButton::clicked, this, &CompileLogPanel::copyLog);
+    connect(m_openLogButton, &QPushButton::clicked, this, &CompileLogPanel::openLogFile);
     connect(m_gotoButton, &QPushButton::clicked, this, &CompileLogPanel::activateSelected);
 }
 
@@ -93,6 +107,9 @@ void CompileLogPanel::setResult(const CompileResult& result, int lineOffset) {
         row.message = error.message;
         m_rows.append(row);
     }
+    // 编译没跑起来（引擎缺失、缓存目录不可写、进程 panic 等）时，
+    // 日志里往往一条可解析的文档错误都没有 —— 此时说「0 错误」是误导。
+    m_engineFailure = !result.ok && m_rows.isEmpty();
     refreshList();
 }
 
@@ -140,19 +157,57 @@ void CompileLogPanel::refreshList() {
     for (const IssueRow& row : m_rows) {
         if (row.error) ++errors; else ++warnings;
     }
-    m_summary->setText(QStringLiteral("%1 · %2 错误 · %3 警告 · %4 ms")
-                           .arg(m_ok ? QStringLiteral("编译成功") : QStringLiteral("编译失败"))
-                           .arg(errors).arg(warnings).arg(m_durationMs));
-    m_filterSummary->setText(QStringLiteral("显示 %1 / %2 · 单击问题查看中文建议")
-                                 .arg(shown).arg(m_rows.size()));
+    QString summary;
+    if (m_ok) {
+        summary = QStringLiteral("编译成功 · %1 错误 · %2 警告 · %3 ms")
+                      .arg(errors).arg(warnings).arg(m_durationMs);
+    } else if (m_engineFailure) {
+        // 6.1.2：不再显示「0 错误 0 警告」——那是引擎没启动，不是文档没问题。
+        summary = QStringLiteral("引擎未能完成编译（非文档排版错误）· 完整输出见「日志」页");
+    } else {
+        summary = QStringLiteral("编译失败 · %1 错误 · %2 警告 · %3 ms")
+                      .arg(errors).arg(warnings).arg(m_durationMs);
+    }
+    m_summary->setText(summary);
+    m_summary->setToolTip(m_engineFailure
+                              ? QStringLiteral("常见原因：宏包缓存目录不可写、引擎路径错误、"
+                                               "网络不可用。点「复制日志」可把完整输出贴给开发者。")
+                              : QString());
+    m_filterSummary->setText(m_engineFailure
+                                 ? QStringLiteral("无结构化问题 · 请查看「日志」页")
+                                 : QStringLiteral("显示 %1 / %2 · 单击问题查看中文建议")
+                                       .arg(shown).arg(m_rows.size()));
+}
+
+void CompileLogPanel::setLogFile(const QString& path) {
+    m_logFilePath = path;
+    if (m_openLogButton) m_openLogButton->setEnabled(!path.isEmpty());
+}
+
+void CompileLogPanel::showLogTab() {
+    if (m_tabs) m_tabs->setCurrentWidget(m_log);
+}
+
+bool CompileLogPanel::engineFailure() const { return m_engineFailure; }
+
+void CompileLogPanel::copyLog() {
+    if (!m_log) return;
+    QApplication::clipboard()->setText(m_log->toPlainText());
+}
+
+void CompileLogPanel::openLogFile() {
+    if (m_logFilePath.isEmpty() || !QFileInfo::exists(m_logFilePath)) return;
+    QDesktopServices::openUrl(QUrl::fromLocalFile(m_logFilePath));
 }
 
 void CompileLogPanel::clear() {
     if (m_adviceDialog) m_adviceDialog->close();
     m_rows.clear();
+    m_engineFailure = false;
     m_errors->clear();
     m_log->clear();
     m_summary->setText(QStringLiteral("尚未编译"));
+    m_summary->setToolTip(QString());
     m_filterSummary->clear();
     m_ok = false;
     m_durationMs = 0;

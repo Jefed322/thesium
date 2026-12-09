@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include <QInputDialog>
+#include "AppPaths.h"
 #include "RevisionCodec.h"
 #include "editor/SourceEditor.h"
 #include "editor/VisualEditor.h"
@@ -84,6 +85,16 @@
 #include <QDockWidget>
 #include <QFile>
 #include <QFileDialog>
+#include <QApplication>
+#include <QClipboard>
+#include <QLineEdit>
+#include <QPainter>
+#include <QPdfDocument>
+#include <QPlainTextEdit>
+#include <QPrintDialog>
+#include <QPrinter>
+#include <QPushButton>
+#include <QTextEdit>
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QFutureWatcher>
@@ -130,8 +141,9 @@ MainWindow::MainWindow(QWidget* parent)
       m_library(m_config.libraryPath.isEmpty() ? paper::AppConfig::defaultLibraryPath()
                                                : m_config.libraryPath),
       m_libraryManager(m_library.bibPath(), paper::AppConfig::defaultCachePath()) {
-    setWindowTitle(QStringLiteral("Thesium · 论文编辑器 (v%1)")
-                       .arg(QCoreApplication::applicationVersion().section('.', 0, 1)));
+    // 6.1.2：标题栏显示完整三段版本号（此前 section('.',0,1) 会截断成 “v6.1”）。
+    setWindowTitle(QStringLiteral("Thesium %1 · 论文编辑器")
+                       .arg(QCoreApplication::applicationVersion()));
     {
         QIcon appIcon;
         appIcon.addFile(QStringLiteral(":/icons/paperstudio-16.png"), QSize(16, 16));
@@ -244,10 +256,11 @@ MainWindow::MainWindow(QWidget* parent)
     m_visualEditor->renderProjection();
     onHealthCheck();
     restoreSession();
+    restoreWindowLayout();
     applyCollaborationConfig();
 
     if (m_config.autoUpdateEnabled && !m_config.updateManifestUrl.trimmed().isEmpty()) {
-        QSettings settings;
+        QSettings settings(paper::apppaths::settingsFile(), QSettings::IniFormat);
         const qint64 lastMs = settings.value(QStringLiteral("update/lastCheckMs"), 0).toLongLong();
         const qint64 intervalMs = qMax(1, m_config.updateCheckHours) * 60LL * 60LL * 1000LL;
         if (QDateTime::currentMSecsSinceEpoch() - lastMs >= intervalMs) {
@@ -751,6 +764,16 @@ void MainWindow::createActions() {
     m_actPdf->setChecked(true);
 
     QMenu* fileMenu = menuBar()->addMenu(QStringLiteral("文件"));
+    // 6.1.2：文件菜单此前没有「新建」，新用户想写新论文时第一步就卡住。
+    m_actNew = fileMenu->addAction(QStringLiteral("新建"));
+    m_actNew->setObjectName(QStringLiteral("fileNewAction"));
+    m_actNew->setShortcut(QKeySequence::New);
+    m_actNew->setToolTip(QStringLiteral("新建一篇空白论文（Ctrl+N）"));
+    connect(m_actNew, &QAction::triggered, this, &MainWindow::onNewDocument);
+    QAction* newFromTemplate = fileMenu->addAction(QStringLiteral("从模板新建…"));
+    newFromTemplate->setObjectName(QStringLiteral("fileNewFromTemplateAction"));
+    connect(newFromTemplate, &QAction::triggered, this, &MainWindow::onTemplateStyle);
+    fileMenu->addSeparator();
     QAction* open = fileMenu->addAction(QStringLiteral("打开 .tex…"));
     open->setShortcut(QKeySequence::Open);
     connect(open, &QAction::triggered, this, &MainWindow::onOpenFile);
@@ -811,6 +834,27 @@ void MainWindow::createActions() {
     QAction* importPdfFolder = fileMenu->addAction(QStringLiteral("从 PDF 文件夹导入…"));
     importPdfFolder->setObjectName(QStringLiteral("bibImportPdfFolder"));
     connect(importPdfFolder, &QAction::triggered, this, &MainWindow::onImportPdfFolder);
+    fileMenu->addSeparator();
+    QAction* exportPdfCopy = fileMenu->addAction(QStringLiteral("导出 PDF 副本…"));
+    exportPdfCopy->setObjectName(QStringLiteral("fileExportPdfCopyAction"));
+    connect(exportPdfCopy, &QAction::triggered, this, &MainWindow::onExportPdfCopy);
+    QAction* printPdf = fileMenu->addAction(QStringLiteral("打印…"));
+    printPdf->setObjectName(QStringLiteral("filePrintAction"));
+    printPdf->setShortcut(QKeySequence::Print);
+    connect(printPdf, &QAction::triggered, this, &MainWindow::onPrintPdf);
+    fileMenu->addSeparator();
+    QAction* closeDoc = fileMenu->addAction(QStringLiteral("关闭文档"));
+    closeDoc->setObjectName(QStringLiteral("fileCloseDocumentAction"));
+    closeDoc->setShortcut(QKeySequence::Close);
+    connect(closeDoc, &QAction::triggered, this, &MainWindow::onCloseDocument);
+    QAction* settingsAction = fileMenu->addAction(QStringLiteral("设置…"));
+    settingsAction->setObjectName(QStringLiteral("fileSettingsAction"));
+    settingsAction->setShortcut(QKeySequence::Preferences);
+    connect(settingsAction, &QAction::triggered, this, &MainWindow::onSettings);
+    QAction* quit = fileMenu->addAction(QStringLiteral("退出"));
+    quit->setObjectName(QStringLiteral("fileQuitAction"));
+    quit->setShortcut(QKeySequence::Quit);
+    connect(quit, &QAction::triggered, this, &QWidget::close);
 
     QMenu* editMenu = menuBar()->addMenu(QStringLiteral("编辑"));
     QAction* undo = editMenu->addAction(QStringLiteral("撤销"));
@@ -820,8 +864,22 @@ void MainWindow::createActions() {
     redo->setShortcut(QKeySequence::Redo);
     connect(redo, &QAction::triggered, this, &MainWindow::onRedo);
     editMenu->addSeparator();
-    QAction* settings = editMenu->addAction(QStringLiteral("设置…"));
-    connect(settings, &QAction::triggered, this, &MainWindow::onSettings);
+    // 6.1.2：补齐剪贴板与查找替换。此前只有右键菜单有剪贴板，菜单栏完全没有。
+    addClipboardActions(editMenu);
+    editMenu->addSeparator();
+    QAction* findReplace = editMenu->addAction(QStringLiteral("查找与替换…"));
+    findReplace->setObjectName(QStringLiteral("editFindReplaceAction"));
+    findReplace->setShortcut(QKeySequence::Find);
+    connect(findReplace, &QAction::triggered, this, [this]() {
+        if (m_wordShell && m_wordShell->findReplaceBar()) {
+            m_wordShell->findReplaceBar()->setVisible(!m_wordShell->findReplaceBar()->isVisible());
+            if (m_wordShell->findReplaceBar()->isVisible()) {
+                m_wordShell->findReplaceBar()->setFocus();
+            }
+            return;
+        }
+        if (m_latexShell) m_latexShell->setFindBarVisible(!m_latexShell->findBarVisible());
+    });
     editMenu->addSeparator();
     QAction* symbolPanel = editMenu->addAction(QStringLiteral("符号面板"));
     symbolPanel->setObjectName(QStringLiteral("openSymbolPanel"));
@@ -878,6 +936,18 @@ void MainWindow::createActions() {
     });
 
     QMenu* viewMenu = menuBar()->addMenu(QStringLiteral("视图"));
+    // 6.1.2：默认布局可能被拖坏且没有回到可用状态的入口，这里补一键恢复。
+    m_actResetLayout = viewMenu->addAction(QStringLiteral("重置布局"));
+    m_actResetLayout->setObjectName(QStringLiteral("viewResetLayoutAction"));
+    m_actResetLayout->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+0")));
+    m_actResetLayout->setToolTip(QStringLiteral("把分栏与侧栏恢复到默认比例（Ctrl+Shift+0）"));
+    connect(m_actResetLayout, &QAction::triggered, this, &MainWindow::onResetLayout);
+    QAction* focusWriting = viewMenu->addAction(QStringLiteral("专注写作"));
+    focusWriting->setObjectName(QStringLiteral("viewFocusWritingAction"));
+    focusWriting->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F11")));
+    focusWriting->setToolTip(QStringLiteral("隐藏侧栏与日志，编辑器占满窗口（Ctrl+Shift+F11）"));
+    connect(focusWriting, &QAction::triggered, this, &MainWindow::onFocusWriting);
+    viewMenu->addSeparator();
     viewMenu->addAction(m_actSource);
     viewMenu->addAction(m_actVisual);
     viewMenu->addAction(m_actToggleCompare);
@@ -903,6 +973,8 @@ void MainWindow::createActions() {
     toolbar->addAction(m_actPdf);
     toolbar->addAction(m_actTriPane);
     toolbar->addAction(m_actTaskWorkbench);
+    toolbar->addSeparator();
+    if (m_actResetLayout) toolbar->addAction(m_actResetLayout);
     toolbar->addSeparator();
     m_syncLabel = new QLabel(QStringLiteral("同步：未配置"), this);
     m_syncLabel->setObjectName(QStringLiteral("syncLabel"));
@@ -1646,8 +1718,9 @@ void MainWindow::updateTitle() {
     const QString name = m_currentFile.isEmpty()
                              ? QStringLiteral("未命名")
                              : QFileInfo(m_currentFile).fileName();
-    setWindowTitle(QStringLiteral("Thesium · %1%2")
-                       .arg(name, m_dirty ? QStringLiteral(" *") : QString()));
+    setWindowTitle(QStringLiteral("Thesium %1 · %2%3")
+                       .arg(QCoreApplication::applicationVersion(), name,
+                            m_dirty ? QStringLiteral(" *") : QString()));
 }
 
 void MainWindow::updateRecentMenu() {
@@ -1773,6 +1846,7 @@ void MainWindow::closeEvent(QCloseEvent* e) {
         if (m_splitter) m_userEditorSizes = m_splitter->sizes();
     }
     captureLayoutToConfig();
+    saveWindowLayout();
     m_config.save();
     QMainWindow::closeEvent(e);
 }
@@ -1908,8 +1982,7 @@ void MainWindow::onToggleTriPane(bool on) {
 
 void MainWindow::ensureTaskWorkbench() {
     if (m_taskDock) return;
-    const QString dataDir = QStandardPaths::writableLocation(
-        QStandardPaths::AppLocalDataLocation);
+    const QString dataDir = paper::apppaths::configDir();
     QDir().mkpath(dataDir);
 
     m_taskStore = new paper::task::TaskStore(
@@ -2444,6 +2517,302 @@ void MainWindow::onInsertImage() {
     const QString snippet = QLatin1Char('\\') + QStringLiteral("includegraphics[width=0.8\\textwidth]{") +
                             path + QLatin1Char('}');
     m_visualEditor->insertLatexSnippet(snippet);
+}
+
+namespace {
+
+/** 把剪贴板命令分发给当前编辑控件（QTextEdit / QPlainTextEdit / QLineEdit）。 */
+bool dispatchClipboard(QWidget* target, const QString& command)
+{
+    if (!target) return false;
+    if (auto* edit = qobject_cast<QTextEdit*>(target)) {
+        if (command == QLatin1String("cut")) edit->cut();
+        else if (command == QLatin1String("copy")) edit->copy();
+        else if (command == QLatin1String("paste")) edit->paste();
+        else if (command == QLatin1String("selectAll")) edit->selectAll();
+        else return false;
+        return true;
+    }
+    if (auto* plain = qobject_cast<QPlainTextEdit*>(target)) {
+        if (command == QLatin1String("cut")) plain->cut();
+        else if (command == QLatin1String("copy")) plain->copy();
+        else if (command == QLatin1String("paste")) plain->paste();
+        else if (command == QLatin1String("selectAll")) plain->selectAll();
+        else return false;
+        return true;
+    }
+    if (auto* line = qobject_cast<QLineEdit*>(target)) {
+        if (command == QLatin1String("cut")) line->cut();
+        else if (command == QLatin1String("copy")) line->copy();
+        else if (command == QLatin1String("paste")) line->paste();
+        else if (command == QLatin1String("selectAll")) line->selectAll();
+        else return false;
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+QWidget* MainWindow::activeTextTarget() const {
+    // 优先当前焦点；焦点不在编辑控件上时，按当前模式回退到对应编辑器，
+    // 保证菜单命令在两种模式下都命中用户想操作的那份文本。
+    QWidget* focus = QApplication::focusWidget();
+    for (QWidget* w = focus; w; w = w->parentWidget()) {
+        if (qobject_cast<QTextEdit*>(w) || qobject_cast<QPlainTextEdit*>(w)
+            || qobject_cast<QLineEdit*>(w)) {
+            return w;
+        }
+    }
+    if (m_lastMode == 1 && m_visualEditor) return m_visualEditor;
+    if (m_sourceEditor) return m_sourceEditor;
+    return nullptr;
+}
+
+void MainWindow::addClipboardActions(QMenu* menu) {
+    struct Item {
+        QString text;
+        QString command;
+        QString objectName;
+        QKeySequence key;
+    };
+    const QList<Item> items = {
+        {QStringLiteral("剪切"), QStringLiteral("cut"),
+         QStringLiteral("editCutAction"), QKeySequence::Cut},
+        {QStringLiteral("复制"), QStringLiteral("copy"),
+         QStringLiteral("editCopyAction"), QKeySequence::Copy},
+        {QStringLiteral("粘贴"), QStringLiteral("paste"),
+         QStringLiteral("editPasteAction"), QKeySequence::Paste},
+        {QStringLiteral("全选"), QStringLiteral("selectAll"),
+         QStringLiteral("editSelectAllAction"), QKeySequence::SelectAll},
+    };
+    for (const Item& item : items) {
+        QAction* action = menu->addAction(item.text);
+        action->setObjectName(item.objectName);
+        action->setShortcut(item.key);
+        connect(action, &QAction::triggered, this, [this, command = item.command]() {
+            if (dispatchClipboard(activeTextTarget(), command)) return;
+            if (dispatchClipboard(QApplication::focusWidget(), command)) return;
+            setStatus(QStringLiteral("当前没有可编辑的文本框"));
+        });
+    }
+}
+
+void MainWindow::onNewDocument() {
+    if (m_activeDocHost) showDocumentHost(nullptr);
+    m_currentFile.clear();
+    // 空白论文骨架：能直接编译，不必先去查该写哪些宏包。
+    const QString skeleton = QStringLiteral(
+        "\\documentclass[UTF8,a4paper,12pt]{ctexart}\n"
+        "\\usepackage{amsmath,amssymb}\n"
+        "\\usepackage{graphicx}\n"
+        "\\usepackage{booktabs}\n"
+        "\\usepackage[backend=biber,style=gb7714-2015]{biblatex}\n"
+        "\\addbibresource{references.bib}\n\n"
+        "\\title{未命名论文}\n"
+        "\\author{}\n"
+        "\\date{\\today}\n\n"
+        "\\begin{document}\n"
+        "\\maketitle\n\n"
+        "\\section{引言}\n"
+        "在这里开始写作。\n\n"
+        "\\printbibliography\n"
+        "\\end{document}\n");
+    activeModel()->replaceAll(skeleton, QStringLiteral("new-document"));
+    m_sourceEditor->setSourceSilently(activeModel()->source());
+    m_visualEditor->renderProjection();
+    m_dirty = false;
+    m_compileErrorLines.clear();
+    m_lastCompilePdf.clear();
+    updateTitle();
+    refreshAllPanels();
+    setStatus(QStringLiteral("已新建空白论文；按 Ctrl+S 选择保存位置"));
+    if (m_lastMode == 1 && m_visualEditor) m_visualEditor->setFocus();
+    else if (m_sourceEditor) m_sourceEditor->setFocus();
+}
+
+void MainWindow::onCloseDocument() {
+    if (m_dirty && !activeModel()->source().isEmpty()) {
+        const QMessageBox::StandardButton answer = QMessageBox::question(
+            this, QStringLiteral("关闭文档"),
+            QStringLiteral("当前文档有未保存的修改，是否先保存？"),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+            QMessageBox::Save);
+        if (answer == QMessageBox::Cancel) return;
+        if (answer == QMessageBox::Save) {
+            onSaveFile();
+            if (m_dirty) return;  // 保存被取消或失败，保持文档打开
+        }
+    }
+    if (m_activeDocHost) showDocumentHost(nullptr);
+    m_currentFile.clear();
+    activeModel()->replaceAll(QString(), QStringLiteral("close-document"));
+    m_sourceEditor->setSourceSilently(QString());
+    m_visualEditor->renderProjection();
+    m_dirty = false;
+    m_compileErrorLines.clear();
+    updateTitle();
+    refreshAllPanels();
+    setStatus(QStringLiteral("文档已关闭；「文件 → 新建」可开始下一篇"));
+}
+
+void MainWindow::onExportPdfCopy() {
+    if (m_lastCompilePdf.isEmpty() || !QFileInfo::exists(m_lastCompilePdf)) {
+        QMessageBox::information(this, QStringLiteral("导出 PDF"),
+                                 QStringLiteral("还没有编译产物，请先编译（Ctrl+Return）。"));
+        return;
+    }
+    const QString suggested = m_currentFile.isEmpty()
+                                  ? QStringLiteral("未命名.pdf")
+                                  : QFileInfo(m_currentFile).completeBaseName()
+                                        + QStringLiteral(".pdf");
+    const QString target = QFileDialog::getSaveFileName(
+        this, QStringLiteral("导出 PDF 副本"), suggested,
+        QStringLiteral("PDF (*.pdf);;所有文件 (*.*)"));
+    if (target.isEmpty()) return;
+    QFile::remove(target);
+    if (!QFile::copy(m_lastCompilePdf, target)) {
+        QMessageBox::warning(this, QStringLiteral("导出失败"),
+                             QStringLiteral("无法写入：") + target);
+        return;
+    }
+    setStatus(QStringLiteral("已导出 PDF：") + QDir::toNativeSeparators(target));
+}
+
+void MainWindow::onPrintPdf() {
+    if (m_lastCompilePdf.isEmpty() || !QFileInfo::exists(m_lastCompilePdf)) {
+        QMessageBox::information(this, QStringLiteral("打印"),
+                                 QStringLiteral("还没有可打印的 PDF，请先编译（Ctrl+Return）。"));
+        return;
+    }
+    QPdfDocument document;
+    if (document.load(m_lastCompilePdf) != QPdfDocument::Error::None
+        || document.pageCount() <= 0) {
+        QMessageBox::warning(this, QStringLiteral("打印失败"),
+                             QStringLiteral("无法读取编译产物 PDF。"));
+        return;
+    }
+    QPrinter printer(QPrinter::HighResolution);
+    printer.setDocName(QFileInfo(m_lastCompilePdf).completeBaseName());
+    QPrintDialog dialog(&printer, this);
+    dialog.setWindowTitle(QStringLiteral("打印"));
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    QPainter painter;
+    if (!painter.begin(&printer)) {
+        QMessageBox::warning(this, QStringLiteral("打印失败"),
+                             QStringLiteral("无法启动打印作业。"));
+        return;
+    }
+    const QRectF area = printer.pageRect(QPrinter::DevicePixel);
+    for (int page = 0; page < document.pageCount(); ++page) {
+        if (page > 0 && !printer.newPage()) break;
+        const QSizeF pt = document.pagePointSize(page);
+        if (pt.isEmpty()) continue;
+        // 等比缩放到可打印区域并居中，避免拉伸变形。
+        const double scale = qMin(area.width() / pt.width(), area.height() / pt.height());
+        const QSize pixelSize(qMax(1, qRound(pt.width() * scale)),
+                              qMax(1, qRound(pt.height() * scale)));
+        const QImage image = document.render(page, pixelSize);
+        if (image.isNull()) continue;
+        const double x = area.x() + (area.width() - image.width()) / 2.0;
+        const double y = area.y() + (area.height() - image.height()) / 2.0;
+        painter.drawImage(QPointF(x, y), image);
+    }
+    painter.end();
+    setStatus(QStringLiteral("已发送打印任务：%1 页").arg(document.pageCount()));
+}
+
+void MainWindow::onResetLayout() {
+    const paper::AppConfig defaults = paper::AppConfig::defaults();
+    m_config.latexShellSplitRatio = defaults.latexShellSplitRatio;
+    m_config.latexEditorLogRatio = defaults.latexEditorLogRatio;
+    m_config.latexTriPaneRatio = defaults.latexTriPaneRatio;
+    m_config.wordShellNavRatio = defaults.wordShellNavRatio;
+    m_config.sideDockWidth = defaults.sideDockWidth;
+    m_config.latexTriPaneEnabled = defaults.latexTriPaneEnabled;
+    m_userEditorSizes = {1, 1};
+
+    if (m_latexShell) m_latexShell->restoreLayout(m_config);
+    if (m_wordShell) m_wordShell->restoreLayout(m_config);
+    if (m_sideDock) {
+        m_sideDock->show();
+        resizeDocks({m_sideDock}, {m_config.sideDockWidth}, Qt::Horizontal);
+    }
+    if (m_actTriPane) {
+        const QSignalBlocker blocker(m_actTriPane);
+        m_actTriPane->setChecked(m_config.latexTriPaneEnabled);
+    }
+    applyPdfPanePlacement();
+    if (m_latexShell && m_latexShell->logPanel()) m_latexShell->logPanel()->show();
+    captureLayoutToConfig();
+    m_config.save();
+    setStatus(QStringLiteral("布局已重置：大纲限宽、编辑器占满剩余宽度"));
+}
+
+void MainWindow::onFocusWriting() {
+    if (m_sideDock) m_sideDock->hide();
+    if (m_taskDock) m_taskDock->hide();
+    if (m_actTaskWorkbench) {
+        const QSignalBlocker blocker(m_actTaskWorkbench);
+        m_actTaskWorkbench->setChecked(false);
+    }
+    if (m_latexShell && m_latexShell->logPanel()) m_latexShell->logPanel()->hide();
+    syncSidePanelActions();
+    if (m_lastMode == 1 && m_visualEditor) m_visualEditor->setFocus();
+    else if (m_sourceEditor) m_sourceEditor->setFocus();
+    setStatus(QStringLiteral("专注写作：侧栏与日志已隐藏（视图 → 重置布局 可恢复）"));
+}
+
+void MainWindow::saveWindowLayout() {
+    QSettings settings(paper::apppaths::settingsFile(), QSettings::IniFormat);
+    settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
+    settings.setValue(QStringLiteral("window/state"), saveState());
+    settings.setValue(QStringLiteral("window/maximized"), isMaximized());
+    settings.setValue(QStringLiteral("layout/mode"), m_lastMode);
+    settings.setValue(QStringLiteral("layout/sideDockVisible"),
+                      m_sideDock && m_sideDock->isVisible());
+    settings.setValue(QStringLiteral("layout/taskDockVisible"),
+                      m_taskDock && m_taskDock->isVisible());
+    settings.setValue(QStringLiteral("layout/logVisible"),
+                      m_latexShell && m_latexShell->logPanel()
+                          && m_latexShell->logPanel()->isVisible());
+    settings.sync();
+}
+
+void MainWindow::restoreWindowLayout() {
+    QSettings settings(paper::apppaths::settingsFile(), QSettings::IniFormat);
+    const QByteArray geometry = settings.value(QStringLiteral("window/geometry")).toByteArray();
+    if (!geometry.isEmpty()) restoreGeometry(geometry);
+    const QByteArray state = settings.value(QStringLiteral("window/state")).toByteArray();
+    if (!state.isEmpty()) restoreState(state);
+    if (m_sideDock) {
+        const bool visible = settings.value(QStringLiteral("layout/sideDockVisible"), true).toBool();
+        m_sideDock->setVisible(visible);
+    }
+    if (m_taskDock) {
+        m_taskDock->setVisible(
+            settings.value(QStringLiteral("layout/taskDockVisible"), false).toBool());
+    }
+    if (m_latexShell && m_latexShell->logPanel()) {
+        m_latexShell->logPanel()->setVisible(
+            settings.value(QStringLiteral("layout/logVisible"), true).toBool());
+    }
+    if (settings.value(QStringLiteral("window/maximized"), false).toBool()) {
+        showMaximized();
+    }
+    syncSidePanelActions();
+}
+
+void MainWindow::openExternalFile(const QString& path) {
+    // 由 main() 在 show() 之后调用：此时窗口已有真实尺寸，加载文档不会把窗口挤小。
+    if (!QFileInfo::exists(path)) {
+        setStatus(QStringLiteral("文件不存在：") + path);
+        return;
+    }
+    openFileQuiet(path);
+    raise();
+    activateWindow();
 }
 
 void MainWindow::onOpenFile() {
@@ -3123,11 +3492,48 @@ void MainWindow::onCompileFinished() {
     }
 
     const QString detail = messages.mid(0, 8).join(QStringLiteral("\n"));
-    setStatus(QStringLiteral("编译失败：") + (detail.isEmpty() ? result.log.left(120) : detail.left(120)));
-    QMessageBox::warning(this, QStringLiteral("编译失败"),
-                         QStringLiteral("Tectonic 返回失败。\n\n")
-                             + (detail.isEmpty() ? QStringLiteral("（日志见下）") : detail)
-                             + QStringLiteral("\n\n日志摘录：\n") + result.log.left(1200));
+
+    // 6.1.2：完整 stderr 落盘 + 同步到日志页，弹窗可复制。
+    // 此前失败详情只在模态框里出现一次，关掉即丢，用户「能复现但无法描述」。
+    QString logPath;
+    if (!result.log.isEmpty()) {
+        const QString logDir = QDir(paper::apppaths::configDir())
+                                   .absoluteFilePath(QStringLiteral("logs"));
+        QDir().mkpath(logDir);
+        logPath = QDir(logDir).absoluteFilePath(QStringLiteral("last-compile.log"));
+        QFile logFile(logPath);
+        if (logFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+            QTextStream out(&logFile);
+            out << result.log;
+            logFile.close();
+        }
+    }
+    if (m_latexShell && m_latexShell->logPanel()) {
+        m_latexShell->logPanel()->setLogFile(logPath);
+        m_latexShell->logPanel()->showLogTab();
+    }
+
+    if (messages.isEmpty()) {
+        setStatus(QStringLiteral("编译失败：引擎未能完成编译（非文档错误），完整输出见「日志」页"));
+    } else {
+        setStatus(QStringLiteral("编译失败：") + detail.left(120));
+    }
+
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Critical);
+    box.setWindowTitle(QStringLiteral("编译失败"));
+    box.setText(messages.isEmpty()
+                    ? QStringLiteral("引擎未能完成编译。\n\n"
+                                     "完整输出已写入「日志」页，并保存为 last-compile.log，"
+                                     "可用下方「复制日志」贴给开发者。")
+                    : detail);
+    box.setDetailedText(result.log);
+    QPushButton* copyLog = box.addButton(QStringLiteral("复制日志"), QMessageBox::ActionRole);
+    box.addButton(QMessageBox::Ok);
+    box.exec();
+    if (box.clickedButton() == copyLog) {
+        QApplication::clipboard()->setText(result.log);
+    }
 }
 
 void MainWindow::onVisualEditRequested(const QString& nodeId, QPoint globalPos) {

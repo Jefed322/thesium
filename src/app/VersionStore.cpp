@@ -1,5 +1,7 @@
 #include "VersionStore.h"
 
+#include "AppPaths.h"
+
 #include <QDateTime>
 #include <QCryptographicHash>
 #include <QDir>
@@ -84,9 +86,8 @@ VersionStore::VersionStore(QString baseDir)
 }
 
 QString VersionStore::defaultBaseDir() {
-    QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    if (dir.isEmpty()) dir = QDir::currentPath();
-    return QDir(dir).absoluteFilePath(QStringLiteral("versions"));
+    // 6.1.2：版本历史跟配置同目录。
+    return QDir(apppaths::configDir()).absoluteFilePath(QStringLiteral("versions"));
 }
 
 QString VersionStore::docDir(const QString& filePath) const {

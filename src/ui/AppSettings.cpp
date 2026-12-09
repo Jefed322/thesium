@@ -5,6 +5,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 
+#include "AppPaths.h"
+
 namespace paper {
 
 AppConfig AppConfig::defaults() {
@@ -84,19 +86,17 @@ AppConfig AppConfig::defaults() {
 }
 
 QString AppConfig::defaultLibraryPath() {
-    QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    if (dir.isEmpty()) dir = QDir::currentPath();
-    QDir().mkpath(dir);
-    return QDir(dir).absoluteFilePath(QStringLiteral("library.bib"));
+    // 6.1.2：文献库与配置放在同一个用户可见目录（%APPDATA%\Thesium 或便携目录）。
+    return apppaths::libraryPath();
 }
 
 QString AppConfig::defaultCachePath() {
-    return QFileInfo(defaultLibraryPath()).absoluteDir()
-        .absoluteFilePath(QStringLiteral("search-cache.json"));
+    return apppaths::cachePath();
 }
 
 AppConfig AppConfig::load() {
-    QSettings settings;
+    // 显式指定 INI 路径，不依赖组织名推导出的嵌套目录。
+    QSettings settings(apppaths::settingsFile(), QSettings::IniFormat);
     return loadFrom(settings);
 }
 
@@ -233,8 +233,9 @@ AppConfig AppConfig::loadFrom(QSettings& settings) {
 }
 
 void AppConfig::save() const {
-    QSettings settings;
+    QSettings settings(apppaths::settingsFile(), QSettings::IniFormat);
     saveTo(settings);
+    settings.sync();
 }
 
 void AppConfig::saveTo(QSettings& settings) const {

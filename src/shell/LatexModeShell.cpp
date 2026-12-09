@@ -47,7 +47,12 @@ LatexModeShell::LatexModeShell(SourceEditor* editor, QWidget* parent)
 
     m_outerSplitter = new QSplitter(Qt::Horizontal, m_root);
     m_outerSplitter->setObjectName(QStringLiteral("latexOutlineSplitter"));
+    // 6.1.2：分栏不可折叠、最小段宽受保护，避免编辑器退化到 62 px 这种不可用宽度。
+    m_outerSplitter->setChildrenCollapsible(false);
     auto* navHost = new QWidget(m_outerSplitter);
+    navHost->setObjectName(QStringLiteral("latexOutlinePane"));
+    navHost->setMinimumWidth(180);
+    navHost->setMaximumWidth(380);
     auto* navLayout = new QVBoxLayout(navHost);
     navLayout->setContentsMargins(0, 0, 0, 0);
     navLayout->setSpacing(2);
@@ -66,7 +71,10 @@ LatexModeShell::LatexModeShell(SourceEditor* editor, QWidget* parent)
     m_editSplitter->setObjectName(QStringLiteral("latexEditorLogSplitter"));
     m_paneSplitter = new QSplitter(Qt::Horizontal, m_editSplitter);
     m_paneSplitter->setObjectName(QStringLiteral("latexSourcePdfSplitter"));
+    m_paneSplitter->setChildrenCollapsible(false);
     if (m_editor) {
+        // 编辑器是主工作区：给它一个硬下限，其它面板只能是「余数」而不是它。
+        m_editor->setMinimumWidth(420);
         m_editor->setParent(m_paneSplitter);
         m_paneSplitter->addWidget(m_editor);
     }

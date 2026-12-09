@@ -57,9 +57,13 @@ WordModeShell::WordModeShell(VisualEditor* editor, RibbonBar* ribbon, QWidget* p
 
     m_splitter = new QSplitter(Qt::Horizontal, m_root);
     m_splitter->setObjectName(QStringLiteral("wordShellSplitter"));
+    // 6.1.2：导航区限宽且分栏不可折叠，避免纸张区被挤成一条窄缝。
+    m_splitter->setChildrenCollapsible(false);
 
     auto* navHost = new QWidget(m_splitter);
     navHost->setObjectName(QStringLiteral("wordNavigationPane"));
+    navHost->setMinimumWidth(180);
+    navHost->setMaximumWidth(360);
     auto* navLayout = new QVBoxLayout(navHost);
     navLayout->setContentsMargins(0, 0, 0, 0);
     navLayout->setSpacing(2);
@@ -112,6 +116,7 @@ WordModeShell::WordModeShell(VisualEditor* editor, RibbonBar* ribbon, QWidget* p
     m_splitter->addWidget(m_paperStack);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
+    m_paperStack->setMinimumWidth(420);
     rootLayout->addWidget(m_splitter, 1);
 
     m_status = new QStatusBar(m_root);

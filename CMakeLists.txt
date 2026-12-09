@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(PaperStudio VERSION 6.1.1 LANGUAGES CXX)
+project(PaperStudio VERSION 6.1.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,7 +8,7 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
 # Qt 6：Widgets 为主，Pdf 用于预览，Network 用于在线检索，Sql 用于本地库
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets Pdf Network Sql Concurrent WebSockets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets Pdf Network Sql Concurrent WebSockets PrintSupport)
 # QJSEngine 属 QtQml；citeproc-js 因 CPAL/AGPL 许可需法务门禁，默认不启用。
 option(PAPERSTUDIO_ENABLE_QJSENGINE "Enable optional QJSEngine CSL backend" OFF)
 if(PAPERSTUDIO_ENABLE_QJSENGINE)
@@ -215,7 +215,7 @@ add_library(paper_persist STATIC
     src/app/SessionStore.cpp
     src/app/VersionStore.cpp
 )
-target_include_directories(paper_persist PUBLIC src/app)
+target_include_directories(paper_persist PUBLIC src/app src/core)
 target_link_libraries(paper_persist PUBLIC Qt6::Core)
 
 # ---------------- 同步 / 协作接口（v3.0） ----------------
@@ -249,7 +249,7 @@ qt_add_executable(PaperStudio WIN32
 set_target_properties(PaperStudio PROPERTIES OUTPUT_NAME Thesium)
 target_include_directories(PaperStudio PRIVATE src src/shell)
 target_link_libraries(PaperStudio PRIVATE paper_core paper_editor paper_compile paper_preview paper_bib paper_ui paper_shell paper_persist paper_sync paper_update paper_task paper_render
-    Qt6::Widgets Qt6::Pdf Qt6::Network Qt6::Sql Qt6::Concurrent)
+    Qt6::Widgets Qt6::Pdf Qt6::Network Qt6::Sql Qt6::Concurrent Qt6::PrintSupport)
 target_link_libraries(PaperStudio PRIVATE paper_convert)
 
 # ---------------- v4.1 真实联调验证工具 ----------------
@@ -267,7 +267,7 @@ qt_add_executable(demo_capture2
 set_target_properties(demo_capture2 PROPERTIES WIN32_EXECUTABLE FALSE)
 target_include_directories(demo_capture2 PRIVATE src src/shell)
 target_link_libraries(demo_capture2 PRIVATE paper_core paper_editor paper_compile paper_preview paper_bib paper_ui paper_shell paper_persist paper_sync paper_update paper_task paper_render
-    Qt6::Widgets Qt6::Pdf Qt6::Network Qt6::Sql Qt6::Concurrent)
+    Qt6::Widgets Qt6::Pdf Qt6::Network Qt6::Sql Qt6::Concurrent Qt6::PrintSupport)
 target_link_libraries(demo_capture2 PRIVATE paper_convert)
 
 # ---------------- 测试 ----------------
@@ -424,6 +424,20 @@ if(BUILD_TESTING)
     target_link_libraries(test_shell_gui PRIVATE paper_shell paper_core paper_editor paper_ui
         Qt6::Test Qt6::Widgets)
     add_test(NAME shell_gui COMMAND test_shell_gui)
+
+    # 6.1.2：主窗口菜单结构回归（新建 / 剪贴板 / 查找替换 / 重置布局 / 完整版本号）
+    qt_add_executable(test_mainwindow_menu
+        tests/unit/test_mainwindow_menu.cpp
+        src/app/MainWindow.cpp
+        resources/resources.qrc
+    )
+    set_target_properties(test_mainwindow_menu PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_include_directories(test_mainwindow_menu PRIVATE src src/shell)
+    target_link_libraries(test_mainwindow_menu PRIVATE paper_core paper_editor paper_compile
+        paper_preview paper_bib paper_ui paper_shell paper_persist paper_sync paper_update
+        paper_task paper_render paper_convert
+        Qt6::Test Qt6::Widgets Qt6::Pdf Qt6::Network Qt6::Sql Qt6::Concurrent Qt6::PrintSupport)
+    add_test(NAME mainwindow_menu COMMAND test_mainwindow_menu)
 
     qt_add_executable(test_pdf_continuous_gui tests/unit/test_pdf_continuous_gui.cpp)
     target_include_directories(test_pdf_continuous_gui PRIVATE src src/preview src/compile src/ui)

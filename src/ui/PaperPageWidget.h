@@ -28,6 +28,9 @@ public:
     void setRulerVisible(bool visible);
     bool rulerVisible() const;
 
+    /** 当前纸张相对标准 A4 的缩放系数（1.0 = 100%），用于状态栏显示与整页/适宽切换。 */
+    double pageScale() const;
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;

@@ -1,5 +1,7 @@
 #include "SessionStore.h"
 
+#include "AppPaths.h"
+
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -47,9 +49,8 @@ SessionStore::SessionStore(QString baseDir)
 }
 
 QString SessionStore::defaultBaseDir() {
-    QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    if (dir.isEmpty()) dir = QDir::currentPath();
-    return QDir(dir).absoluteFilePath(QStringLiteral("sessions"));
+    // 6.1.2：会话与快照跟配置放在同一个用户目录，便于备份与排查。
+    return QDir(apppaths::configDir()).absoluteFilePath(QStringLiteral("sessions"));
 }
 
 QString SessionStore::snapshotPath(const QString& filePath) const {

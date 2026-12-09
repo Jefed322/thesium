@@ -74,12 +74,21 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
 
+    /** 命令行 / 文件关联入口：main() 在 show() 之后调用，避免加载前改动窗口几何。 */
+    void openExternalFile(const QString& path);
+
 private slots:
     void onSourceTextChanged(int cursorPos);
     void onViewActivated();
     void switchToSourceMode();
     void switchToVisualMode();
     void onOpenFile();
+    void onNewDocument();
+    void onCloseDocument();
+    void onExportPdfCopy();
+    void onPrintPdf();
+    void onResetLayout();
+    void onFocusWriting();
     void onSaveFile();
     void onUndo();
     void onRedo();
@@ -167,6 +176,12 @@ protected:
 private:
     void createActions();
     void createLayout();
+    /** 编辑菜单的标准剪贴板动作：作用于当前聚焦的编辑控件。 */
+    void addClipboardActions(QMenu* menu);
+    /** 当前应接收剪贴板/查找命令的编辑控件（代码模式或排版模式）。 */
+    QWidget* activeTextTarget() const;
+    void saveWindowLayout();
+    void restoreWindowLayout();
     void setViewMode(int mode);
     void applyLayoutFromConfig();
     void captureLayoutToConfig();
@@ -267,6 +282,8 @@ private:
     QAction* m_actCompile = nullptr;
     QAction* m_actBibliography = nullptr;
     QAction* m_actPdf = nullptr;
+    QAction* m_actNew = nullptr;
+    QAction* m_actResetLayout = nullptr;
     QAction* m_actCheckUpdate = nullptr;
     paper::RibbonBar* m_ribbonBar = nullptr;
     QToolBar* m_ribbonToolBar = nullptr;

@@ -102,18 +102,32 @@ void PaperPageWidget::setEditor(VisualEditor* editor) {
 
 void PaperPageWidget::syncPageSize() {
     if (!m_paper) return;
-    // A4 在 96DPI 下约 794×1123；内容变长时向下生长，不做真实分页。
-    const int minHeight = 1123;
-    int wanted = minHeight;
+    // A4 比例恒为 1:√2（96 DPI 下 794×1123）。
+    // 6.1.2 修复：此前宽度单独收缩（qMax(360, width()-72)）而高度固定 1123，
+    // 容器一窄就变成 360×1123、比例 0.32 的「竖条纸」。现在宽度不足时整体等比缩放。
+    constexpr double kA4Width = 794.0;
+    constexpr double kA4Height = 1123.0;
+    const double available = qMax(200.0, double(width() - 72));
+    const double paperWidth = qMin(kA4Width, available);
+    const double scale = paperWidth / kA4Width;
+
+    // 内容比一页长时向下生长（不做真实分页），生长量同样按比例缩放。
+    double naturalHeight = kA4Height;
     if (m_editor) {
-        wanted = qMax(wanted, qCeil(m_editor->document()->size().height()) + 8);
+        naturalHeight = qMax(naturalHeight,
+                             double(qCeil(m_editor->document()->size().height())) + 8.0);
     }
-    const int paperWidth = qMin(794, qMax(360, width() - 72));
-    const int paperHeight = qMin(qMax(wanted, 420), 40000);
-    if (m_paper->width() != paperWidth || m_paper->height() != paperHeight) {
-        m_paper->setFixedSize(paperWidth, paperHeight);
+    const int paperHeight = qBound(320, qRound(naturalHeight * scale), 40000);
+    if (m_paper->width() != qRound(paperWidth) || m_paper->height() != paperHeight) {
+        m_paper->setFixedSize(qRound(paperWidth), paperHeight);
     }
 }
+
+/** 当前纸张相对标准 A4 的缩放系数（1.0 = 100%，与 Word 的显示比例同义）。 */
+double PaperPageWidget::pageScale() const {
+    if (!m_paper) return 1.0;
+    return double(m_paper->width()) / 794.0;
+} 
 
 void PaperPageWidget::setRulerVisible(bool visible) {
     if (m_ruler) m_ruler->setVisible(visible);

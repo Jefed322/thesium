@@ -4,6 +4,7 @@
 #include <QMainWindow>
 #include <QListWidget>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QTextOption>
 
 #include "AppSettings.h"
@@ -31,6 +32,9 @@ private slots:
     void outlineReflectsStructure();
     void fullNavigatorGroupsAndFilter();
     void compileLogShowsErrors();
+    void compileLogEngineFailureIsNotZeroErrors();
+    void paperKeepsA4AspectRatio();
+    void outlinePaneIsWidthCapped();
     void sourceEditorWrapsToViewport();
 };
 
@@ -131,6 +135,57 @@ void TestShellGui::compileLogShowsErrors() {
     latex->logPanel()->setResult(result, 2);
     QCOMPARE(latex->logPanel()->findChild<QListWidget*>()->count(), 1);
     QVERIFY(latex->logPanel()->findChild<QLabel*>()->text().contains(QStringLiteral("1 错误")));
+}
+
+void TestShellGui::compileLogEngineFailureIsNotZeroErrors() {
+    // 场景：引擎根本没跑起来（缓存目录不可写 / panic），日志里没有可解析的文档错误。
+    // 6.1.2 之前这里会显示「编译失败 · 0 错误 · 0 警告」，把「引擎失败」误导成「文档没问题」。
+    auto* latex = new LatexModeShell(new SourceEditor(nullptr), nullptr);
+    CompileResult result;
+    result.ok = false;
+    result.log = QStringLiteral("thread 'main' panicked at src/config.rs:154:18:\n"
+                                "called `Result::unwrap()` on an `Err` value: 拒绝访问。 (os error 5)");
+    result.durationMs = 12;
+    latex->logPanel()->setResult(result, 0);
+
+    QVERIFY(latex->logPanel()->engineFailure());
+    QCOMPARE(latex->logPanel()->errorCount(), 0);
+    const QString summary = latex->logPanel()->findChild<QLabel*>(
+        QStringLiteral("compileLogSummary"))->text();
+    QVERIFY2(summary.contains(QStringLiteral("引擎")), qPrintable(summary));
+    QVERIFY2(!summary.contains(QStringLiteral("0 错误")), qPrintable(summary));
+    // 完整日志必须留住，供「复制日志」导出给开发者。
+    QVERIFY(latex->logPanel()->findChild<QPlainTextEdit*>(
+        QStringLiteral("compileLogText"))->toPlainText().contains(QStringLiteral("os error 5")));
+}
+
+void TestShellGui::paperKeepsA4AspectRatio() {
+    // 6.1.2 之前纸张宽度被 qMax(360, width()-72) 单独压窄、高度固定 1123，
+    // 容器一窄就出现 360×1123（宽高比 0.32）的「竖条纸」。
+    auto* word = new WordModeShell(new VisualEditor(nullptr), new RibbonBar(nullptr), nullptr);
+    word->rootWidget()->resize(520, 800);
+    word->rootWidget()->show();
+    QTest::qWait(80);
+    QWidget* sheet = word->rootWidget()->findChild<QWidget*>(QStringLiteral("paperSheet"));
+    QVERIFY(sheet);
+    QVERIFY(sheet->width() > 0);
+    const double ratio = double(sheet->height()) / double(sheet->width());
+    QVERIFY2(qAbs(ratio - 1.4142) < 0.04,
+             qPrintable(QStringLiteral("A4 比例应为 1.414，实测 %1（纸张 %2×%3）")
+                            .arg(ratio).arg(sheet->width()).arg(sheet->height())));
+    word->rootWidget()->hide();
+    delete word;
+}
+
+void TestShellGui::outlinePaneIsWidthCapped() {
+    // 大纲区限宽 + 编辑器硬下限：编辑器不再成为「余数」被压成几十像素。
+    auto* src = new SourceEditor(nullptr);
+    auto* latex = new LatexModeShell(src, nullptr);
+    QWidget* pane = latex->rootWidget()->findChild<QWidget*>(QStringLiteral("latexOutlinePane"));
+    QVERIFY(pane);
+    QVERIFY(pane->maximumWidth() <= 400);
+    QVERIFY(pane->minimumWidth() >= 150);
+    QVERIFY(src->minimumWidth() >= 400);
 }
 
 void TestShellGui::sourceEditorWrapsToViewport() {
