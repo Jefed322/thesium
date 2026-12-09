@@ -3014,10 +3014,15 @@ void MainWindow::saveWindowLayout() {
     settings.setValue(QStringLiteral("window/state"), saveState());
     settings.setValue(QStringLiteral("window/maximized"), isMaximized());
     settings.setValue(QStringLiteral("layout/mode"), m_lastMode);
+    // 开始页会临时收起侧栏；此处要保存「进入开始页前」的可见性，
+    // 否则在开始页关窗口会把「侧栏已隐藏」永久写进配置。
+    const bool welcomeShown = m_welcomePage && centralWidget() == m_welcomePage;
     settings.setValue(QStringLiteral("layout/sideDockVisible"),
-                      m_sideDock && m_sideDock->isVisible());
+                      welcomeShown ? m_sideDockBeforeWelcome
+                                   : (m_sideDock && m_sideDock->isVisible()));
     settings.setValue(QStringLiteral("layout/taskDockVisible"),
-                      m_taskDock && m_taskDock->isVisible());
+                      welcomeShown ? m_taskDockBeforeWelcome
+                                   : (m_taskDock && m_taskDock->isVisible()));
     settings.setValue(QStringLiteral("layout/logVisible"),
                       m_latexShell && m_latexShell->logPanel()
                           && m_latexShell->logPanel()->isVisible());
