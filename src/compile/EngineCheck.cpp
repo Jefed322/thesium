@@ -29,9 +29,15 @@ QString defaultMirrorUrl()
 /** 识别 "D:/"、"C:////" 这类 Windows 盘根写法；跨平台生效，避免非 Windows 上漏判。 */
 bool looksLikeWindowsDriveRoot(const QString& configured)
 {
-    const QString path = QDir::cleanPath(configured.trimmed());
-    if (path.size() != 3) return false;
-    return path.at(0).isLetter() && path.at(1) == QLatin1Char(':')
+    QString path = configured.trimmed();
+    if (path.size() < 3) return false;
+    // 手工折叠尾部重复斜杠：QDir::cleanPath 在非 Windows 上不保留盘根语义。
+    while (path.size() > 3 && (path.endsWith(QLatin1Char('/')) ||
+                               path.endsWith(QLatin1Char('\\')))) {
+        path.chop(1);
+    }
+    return path.size() == 3 && path.at(0).isLetter()
+        && path.at(1) == QLatin1Char(':')
         && (path.at(2) == QLatin1Char('/') || path.at(2) == QLatin1Char('\\'));
 }
 
