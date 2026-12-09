@@ -15,9 +15,10 @@ Repository URLs below are filled in for `Jefed322/thesium`. Verify each link is 
 - [x] GitHub Actions builds and tests on GitHub-hosted runners (`.github/workflows/ci.yml`)
 - [x] Release workflow uploads an unsigned artifact before requesting a signature (`.github/workflows/release-signpath.yml`)
 - [x] `actions/upload-artifact@v4` used for artifact origin verification
-- [x] Repository made public and pushed to GitHub (6.1.0 source is on `main`)
+- [x] Repository made public and pushed to GitHub (6.1.5 source is on `main`)
 - [ ] All maintainers' GitHub accounts have 2FA enabled
-- [ ] GitHub Release published after signing approval (source tag `v6.0.0` exists; create `v6.1.0` only after SignPath secrets are configured)
+- [x] GitHub Release published: [v6.1.5](https://github.com/Jefed322/thesium/releases/tag/v6.1.5) (currently unsigned, pending SignPath approval)
+- [ ] Signed Release published after SignPath secrets are configured
 - [ ] SignPath account created with 2FA enabled
 
 ## Actual form observed on 2026-12-03
@@ -84,13 +85,13 @@ Thesium is an open-source LaTeX editor with a source-mode IDE and a Word-like vi
 **Is the project already released?**
 
 ```
-Pre-release stage. The public source repository is available, with the 6.1.0 source on the main branch and the earlier v6.0.0 source tag retained. Windows portable artifacts are produced by GitHub Actions but are not yet attached as a GitHub Release because Authenticode signing is pending SignPath approval. The v6.1.0 release tag will be created after SignPath approval and secret configuration. Linux and macOS CI workflows are also present.
+Early public-release stage. The public source repository is available, with the 6.1.5 source on the main branch and release tags v6.0.0 and v6.1.5. A Windows portable ZIP is published as an unsigned GitHub Release (https://github.com/Jefed322/thesium/releases/latest) while Authenticode signing is pending SignPath approval; signed artifacts will be published after approval and secret configuration. Linux and macOS CI workflows are also present.
 ```
 
 **Reputation**
 
 ```
-Thesium was first published as a public repository on 2026-12-03 and is at an early stage. We do not yet have media coverage, public download statistics, or community discussions that would support a claim of broad adoption. The verifiable public record is the source repository (https://github.com/Jefed322/thesium), its public commit history and issue tracker, the 6.1.0 source on main (https://github.com/Jefed322/thesium), the earlier v6.0.0 source tag (https://github.com/Jefed322/thesium/tree/v6.0.0), and the GitHub Actions workflows that build and test the Windows artifacts from source on GitHub-hosted runners. We are applying to the SignPath Foundation at this initial public-release stage so that Windows users receive signed artifacts from the start; we will publish release download statistics and community links as the project grows.
+Thesium was first published as a public repository on 2026-12-03 and is at an early stage. We do not yet have media coverage, public download statistics, or community discussions that would support a claim of broad adoption. The verifiable public record is the source repository (https://github.com/Jefed322/thesium), its public commit history and issue tracker, the 6.1.5 source on main (https://github.com/Jefed322/thesium), the v6.1.5 release tag (https://github.com/Jefed322/thesium/releases/tag/v6.1.5), the earlier v6.0.0 tag (https://github.com/Jefed322/thesium/tree/v6.0.0), and the GitHub Actions workflows that build and test the Windows artifacts from source on GitHub-hosted runners. We are applying to the SignPath Foundation at this initial public-release stage so that Windows users receive signed artifacts from the start; we will publish release download statistics and community links as the project grows.
 ```
 
 **What do you want to sign?**
