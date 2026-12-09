@@ -575,3 +575,63 @@ QWidget#wordShell { background: #E8EDF3; }
 QWidget#wordNavigationPane { background: #FFFFFF; border-right: 1px solid #E2E8F0; }
 RibbonBar#wordRibbon, QWidget#wordRibbon { background: #FFFFFF; border-bottom: 1px solid #E2E8F0; }
 QScrollArea#wordPaperScroll { background: #E8EDF3; border: none; }
+
+/* ---------- 首启引导页（6.1.4） ---------- */
+QWidget#welcomePage, QWidget#welcomeCanvas { background: #F8FAFC; }
+QScrollArea#welcomeScroll { background: #F8FAFC; border: none; }
+QWidget#welcomeContent { background: transparent; }
+QLabel#welcomeTitle {
+    font-size: 26pt; font-weight: 700; color: #0F172A; background: transparent;
+}
+QLabel#welcomeSubtitle { color: #64748B; font-size: 10.5pt; background: transparent; }
+QLabel#welcomeIntro { color: #475569; background: transparent; }
+QLabel#welcomeSectionTitle {
+    font-weight: 600; color: #0F172A; background: transparent; margin-top: 6px;
+}
+QLabel#welcomeRecentEmpty, QLabel#welcomeNote { color: #64748B; background: transparent; }
+QPushButton[welcomeCard="true"] {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    text-align: left;
+    padding: 0px;
+    min-height: 104px;
+    max-height: 104px;
+}
+QPushButton[welcomeCard="true"]:hover { border-color: #93C5FD; background: #F5F9FF; }
+QPushButton[welcomeCard="true"]:pressed { background: #EFF6FF; border-color: #60A5FA; }
+QPushButton[welcomeCard="true"]:focus { border: 1px solid #1D4ED8; }
+QLabel#welcomeCardTitle {
+    font-size: 12pt; font-weight: 600; color: #1D4ED8; background: transparent;
+}
+QLabel#welcomeCardDesc { color: #475569; background: transparent; }
+QLabel#welcomeCardHint { color: #94A3B8; font-size: 9pt; background: transparent; }
+QListWidget#welcomeRecentList {
+    background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 4px;
+}
+QListWidget#welcomeRecentList::item { padding: 7px 10px; border-radius: 5px; color: #334155; }
+QListWidget#welcomeRecentList::item:hover { background: #EFF6FF; color: #1D4ED8; }
+QFrame#welcomeEngineCard {
+    background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px;
+}
+QLabel#welcomeEngineStatus { color: #334155; background: transparent; }
+QLabel#welcomeEngineStatus[engineReady="false"] { color: #B45309; }
+QPushButton#welcomeEngineCheckButton {
+    background: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE;
+    border-radius: 6px; padding: 6px 14px;
+}
+QPushButton#welcomeEngineCheckButton:hover { background: #DBEAFE; }
+QCheckBox#welcomeShowOnStartup { color: #64748B; background: transparent; }
+
+/* ---------- 引擎自检窗口（6.1.4） ---------- */
+QLabel#engineCheckTitle { font-size: 15pt; font-weight: 600; color: #0F172A; }
+QLabel#engineCheckHeadline { color: #334155; }
+QLabel#engineCheckHeadline[engineBlocking="true"] { color: #B91C1C; font-weight: 600; }
+QLabel#engineCheckStatus { color: #64748B; }
+QTableWidget#engineCheckTable {
+    background: #FFFFFF; border: 1px solid #E2E8F0; gridline-color: #F1F5F9;
+}
+QTableWidget#engineCheckTable QHeaderView::section {
+    background: #F8FAFC; border: none; border-bottom: 1px solid #E2E8F0;
+    padding: 6px 8px; color: #475569; font-weight: 600;
+}

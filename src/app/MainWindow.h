@@ -54,6 +54,7 @@ class LatexModeShell;
 class WordModeShell;
 class ChapterOutline;
 class CompileLogPanel;
+class WelcomePage;
 class SourcePdfSyncController;
 class DocumentEditorHost;
 class TaskBoardWidget;
@@ -226,7 +227,8 @@ private:
     void applyRemoteDocument(const QString& source, const QString& reason);
     QString collaborationDocId() const;
     bool openFileQuiet(const QString& path);
-    void restoreSession();
+    /** 恢复上次会话；返回 true 表示确实打开了一个文档。 */
+    bool restoreSession();
     void updateRecentMenu();
     void markDirty();
     /** 撤销/重做后按磁盘内容重算脏标记，清除假星号。 */
@@ -252,6 +254,19 @@ private:
     void refreshAllPanels();
     void syncStatusPrefix(const QString& text);
     QString resolvePandocPath() const;
+
+    // ---- 6.1.4 首启引导页与引擎自检 ----
+    /** 把开始页放到中央区域（不销毁当前外壳）。 */
+    void showWelcomePage();
+    /** 从开始页回到编辑器外壳；不在开始页时无操作。 */
+    void hideWelcomePage();
+    bool welcomeEnabled() const;
+    /** 载入内置示例论文（开始页的「查看示例」）。 */
+    void loadSampleDocument();
+    /** 打开引擎自检窗口；配置被修复时立即生效。 */
+    void openEngineCheck();
+    /** 开始页上的一行引擎状态（只做轻量检测，不联网）。 */
+    void refreshWelcomeEngineStatus();
 
     paper::DocumentModel m_model;
     paper::BiProjectionController m_controller;
@@ -342,6 +357,7 @@ private:
     paper::ModeHost* m_modeHost = nullptr;
     paper::LatexModeShell* m_latexShell = nullptr;
     paper::WordModeShell* m_wordShell = nullptr;
+    paper::WelcomePage* m_welcomePage = nullptr;  // 6.1.4 首启引导页
     QString m_lastStatusText;
 
     QString m_currentFile;

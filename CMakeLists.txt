@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(PaperStudio VERSION 6.1.3 LANGUAGES CXX)
+project(PaperStudio VERSION 6.1.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,10 +86,11 @@ set(COMPILE_SOURCES
     src/compile/SyncTexParser.cpp
     src/compile/CompileCache.cpp
     src/compile/EngineProfile.cpp
+    src/compile/EngineCheck.cpp
 )
 add_library(paper_compile STATIC ${COMPILE_SOURCES})
 target_include_directories(paper_compile PUBLIC src/compile)
-target_link_libraries(paper_compile PUBLIC Qt6::Core Qt6::Concurrent)
+target_link_libraries(paper_compile PUBLIC Qt6::Core Qt6::Concurrent Qt6::Network)
 # 6.1: 编辑器实时诊断复用编译建议文案
 target_link_libraries(paper_editor PUBLIC paper_compile)
 
@@ -175,6 +176,8 @@ set(UI_SOURCES
     src/ui/SymbolPanel.cpp
     src/ui/CommandWizardDialog.cpp
     src/ui/KeymapDialog.cpp
+    src/ui/WelcomePage.cpp
+    src/ui/EngineCheckDialog.cpp
 )
 add_library(paper_ui STATIC ${UI_SOURCES})
 target_include_directories(paper_ui PUBLIC src/ui src/task)
@@ -519,6 +522,18 @@ if(BUILD_TESTING)
     target_link_libraries(test_settings_engine PRIVATE paper_ui paper_compile paper_persist
         Qt6::Test Qt6::Widgets)
     add_test(NAME settings_engine COMMAND test_settings_engine)
+
+    # ---- 6.1.4 首启引导页与引擎自检 ----
+    qt_add_executable(test_engine_check tests/unit/test_engine_check.cpp)
+    target_include_directories(test_engine_check PRIVATE src/compile)
+    target_link_libraries(test_engine_check PRIVATE paper_compile Qt6::Test)
+    add_test(NAME engine_check COMMAND test_engine_check)
+
+    qt_add_executable(test_welcome_gui tests/unit/test_welcome_gui.cpp resources/resources.qrc)
+    target_include_directories(test_welcome_gui PRIVATE src src/ui)
+    target_link_libraries(test_welcome_gui PRIVATE paper_ui Qt6::Test Qt6::Widgets)
+    add_test(NAME welcome_gui COMMAND test_welcome_gui)
+    set_tests_properties(welcome_gui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(test_delete_lifecycle tests/unit/test_delete_lifecycle.cpp)
     target_include_directories(test_delete_lifecycle PRIVATE src src/core src/editor)

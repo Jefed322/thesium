@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QFile>
 #include <QMenu>
+#include <QPushButton>
 #include <QTemporaryDir>
 
 #include "MainWindow.h"
@@ -23,10 +24,12 @@ private slots:
     void modeActionsStayInSyncWithShell();
     void compileMenuHasControlActions();
     void viewMenuGroupsPanelActions();
+    void helpMenuOpensWelcomePage();
+    void welcomePageStartsNewDocument();
 };
 
 void TestMainWindowMenu::initTestCase() {
-    QCoreApplication::setApplicationVersion(QStringLiteral("6.1.3"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("6.1.4"));
 }
 
 void TestMainWindowMenu::fileMenuHasNewAndLifecycle() {
@@ -66,7 +69,7 @@ void TestMainWindowMenu::viewMenuHasLayoutRecovery() {
 void TestMainWindowMenu::windowTitleShowsFullVersion() {
     MainWindow window;
     // 之前用 section('.', 0, 1) 截断成 "v6.1"，标题栏显示不全。
-    QVERIFY2(window.windowTitle().contains(QStringLiteral("6.1.3")),
+    QVERIFY2(window.windowTitle().contains(QStringLiteral("6.1.4")),
              qPrintable(window.windowTitle()));
     QVERIFY2(!window.windowTitle().contains(QStringLiteral("PaperStudio")),
              qPrintable(window.windowTitle()));
@@ -136,7 +139,8 @@ void TestMainWindowMenu::compileMenuHasControlActions() {
     // 第二批：编译菜单此前只有「编译 PDF」一项，出错后既不能停也不能清理。
     MainWindow window;
     for (const char* name : {"compileStopAction", "compileShowLogAction",
-                             "compileCleanAction", "compileEngineSettingsAction"}) {
+                             "compileCleanAction", "compileEngineSettingsAction",
+                             "compileEngineCheckAction"}) {
         QVERIFY2(window.findChild<QAction*>(QString::fromLatin1(name)),
                  qPrintable(QString::fromLatin1(name)));
     }
@@ -150,6 +154,36 @@ void TestMainWindowMenu::viewMenuGroupsPanelActions() {
     // 模式动作必须仍然可达（放进子菜单后不能丢）。
     QVERIFY(window.findChild<QAction*>(QStringLiteral("viewModeSourceAction")));
     QVERIFY(window.findChild<QAction*>(QStringLiteral("viewModeVisualAction")));
+}
+
+void TestMainWindowMenu::helpMenuOpensWelcomePage() {
+    // 6.1.4（报告 #14）：帮助 → 欢迎页，随时可以回到四选一入口。
+    MainWindow window;
+    auto* welcome = window.findChild<QAction*>(QStringLiteral("helpWelcomeAction"));
+    QVERIFY2(welcome, "帮助菜单缺少「欢迎页」");
+    welcome->trigger();
+    QWidget* central = window.centralWidget();
+    QVERIFY(central);
+    QCOMPARE(central->objectName(), QStringLiteral("welcomePage"));
+    QVERIFY(window.findChild<QPushButton*>(QStringLiteral("welcomeNewButton")));
+    QVERIFY(window.findChild<QPushButton*>(QStringLiteral("welcomeOpenButton")));
+    QVERIFY(window.findChild<QPushButton*>(QStringLiteral("welcomeTemplateButton")));
+    QVERIFY(window.findChild<QPushButton*>(QStringLiteral("welcomeSampleButton")));
+}
+
+void TestMainWindowMenu::welcomePageStartsNewDocument() {
+    MainWindow window;
+    window.findChild<QAction*>(QStringLiteral("helpWelcomeAction"))->trigger();
+    auto* newButton = window.findChild<QPushButton*>(QStringLiteral("welcomeNewButton"));
+    QVERIFY(newButton);
+    QTest::mouseClick(newButton, Qt::LeftButton);
+
+    QWidget* central = window.centralWidget();
+    QVERIFY(central);
+    QVERIFY2(central->objectName() != QStringLiteral("welcomePage"),
+             "点击「新建空白论文」后应回到编辑器外壳");
+    QVERIFY2(window.windowTitle().contains(QStringLiteral("未命名")),
+             qPrintable(window.windowTitle()));
 }
 
 QTEST_MAIN(TestMainWindowMenu)

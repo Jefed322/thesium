@@ -65,6 +65,9 @@
 #include "PdfTextIndex.h"
 #include "FullTextLocator.h"
 #include "EngineProfile.h"
+#include "EngineCheck.h"
+#include "ui/WelcomePage.h"
+#include "ui/EngineCheckDialog.h"
 
 #include <QAction>
 #include <QCheckBox>
@@ -246,31 +249,17 @@ MainWindow::MainWindow(const QString& initialFile, QWidget* parent)
 
     updateModeLabel();
 
-    // 可编译的演示文档：引用 key 与种子文献库一致，打开即可走完整闭环。
-    const QString demo =
-        QStringLiteral("\\section{绪论}\n\n"
-                       "随着深度学习的发展，\\textbf{自然语言处理}取得了显著进展。\n\n"
-                       "本节讨论 $E = mc^2$ 以及公式 $x_i^2 + y_i^2 = z_i^2$。\n\n"
-                       "相关研究见 \\cite{zhang2023,nature2020}，详见第 \\ref{sec:intro} 节。\n"
-                       "\\label{sec:intro}\n\n"
-                       "%% 未知宏降级为源码片段，无损往返\n"
-                       "\\newcommand{\\mycmd}[1]{\\textbf{#1}}\n"
-                       "使用 \\mycmd{测试} 验证 opaque 片段。\n");
-    // 命令行 / 文件关联打开时不再先载入演示文档：既省一次投影与健康检查，
-    // 也避免「文档已加载但窗口尚未完成首次布局」的竞态（P1-7 的根因之一）。
-    if (initialFile.trimmed().isEmpty()) {
-        activeModel()->replaceAll(demo, QStringLiteral("load-demo"));
-        m_sourceEditor->setSourceSilently(activeModel()->source());
-        m_visualEditor->renderProjection();
-        onHealthCheck();
-    }
-    restoreSession();
     restoreWindowLayout();
     applyCollaborationConfig();
 
+    // 6.1.4（报告 #14）：不再「启动即塞一篇示例文档」。
+    // 命令行 / 文件关联 → 直接打开；否则恢复上次会话；两者都没有 → 开始页四选一。
     if (!initialFile.trimmed().isEmpty()) {
         // 几何与布局已确定，此时加载文档不会影响窗口尺寸。
         openFileQuiet(initialFile);
+    } else if (!restoreSession()) {
+        if (welcomeEnabled()) showWelcomePage();
+        else loadSampleDocument();
     }
 
     if (m_config.autoUpdateEnabled && !m_config.updateManifestUrl.trimmed().isEmpty()) {
@@ -940,6 +929,10 @@ void MainWindow::createActions() {
     cleanBuild->setObjectName(QStringLiteral("compileCleanAction"));
     cleanBuild->setToolTip(QStringLiteral("删除 .paperstudio-build 下的中间文件（含生成的 PDF）"));
     connect(cleanBuild, &QAction::triggered, this, &MainWindow::onCleanBuildDir);
+    QAction* engineCheck = compileMenu->addAction(QStringLiteral("引擎自检…"));
+    engineCheck->setObjectName(QStringLiteral("compileEngineCheckAction"));
+    engineCheck->setToolTip(QStringLiteral("检查引擎、宏包缓存与网络，并一键修复常见问题"));
+    connect(engineCheck, &QAction::triggered, this, &MainWindow::openEngineCheck);
     QAction* engineSettings = compileMenu->addAction(QStringLiteral("引擎设置…"));
     engineSettings->setObjectName(QStringLiteral("compileEngineSettingsAction"));
     connect(engineSettings, &QAction::triggered, this, &MainWindow::onEngineSettings);
@@ -954,6 +947,12 @@ void MainWindow::createActions() {
     connect(collabPanel, &QAction::triggered, this, &MainWindow::onCollaborationPanel);
 
     QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("帮助"));
+    QAction* welcomeAction = helpMenu->addAction(QStringLiteral("欢迎页"));
+    welcomeAction->setObjectName(QStringLiteral("helpWelcomeAction"));
+    welcomeAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F1")));
+    welcomeAction->setToolTip(QStringLiteral("新建 / 打开 / 模板 / 示例四选一（Ctrl+Shift+F1）"));
+    connect(welcomeAction, &QAction::triggered, this, &MainWindow::showWelcomePage);
+    helpMenu->addSeparator();
     m_actCheckUpdate = helpMenu->addAction(QStringLiteral("检查更新…"));
     connect(m_actCheckUpdate, &QAction::triggered, this, &MainWindow::onCheckUpdate);
 
@@ -1843,14 +1842,16 @@ void MainWindow::onVersionHistory() {
                   .arg(rec.label.isEmpty() ? rec.id : rec.label));
 }
 
-void MainWindow::restoreSession() {
+bool MainWindow::restoreSession() {
     updateRecentMenu();
     const paper::SessionState state = m_sessions.loadState();
-    if (state.lastFile.isEmpty() || !QFileInfo::exists(state.lastFile)) return;
-    if (!openFileQuiet(state.lastFile)) return;
+    if (state.lastFile.isEmpty() || !QFileInfo::exists(state.lastFile)) return false;
+    if (!openFileQuiet(state.lastFile)) return false;
 
     const paper::DocumentSnapshot snap = m_sessions.loadSnapshot(state.lastFile);
-    if (!m_sessions.snapshotIsNewerThanFile(snap) || snap.source == activeModel()->source()) return;
+    if (!m_sessions.snapshotIsNewerThanFile(snap) || snap.source == activeModel()->source()) {
+        return true;
+    }
     const auto answer = QMessageBox::question(
         this, QStringLiteral("恢复未保存内容"),
         QStringLiteral("检测到 %1 的自动保存快照（%2）。\n是否恢复未保存的修改？")
@@ -1858,7 +1859,7 @@ void MainWindow::restoreSession() {
             .arg(QDateTime::fromMSecsSinceEpoch(snap.timestampMs).toString(
                 QStringLiteral("MM-dd HH:mm:ss"))),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-    if (answer != QMessageBox::Yes) return;
+    if (answer != QMessageBox::Yes) return true;
 
     activeModel()->replaceAll(snap.source, QStringLiteral("recover-autosave"));
     m_sourceEditor->setSourceSilently(snap.source);
@@ -1875,6 +1876,7 @@ void MainWindow::restoreSession() {
     }
     markDirty();
     setStatus(QStringLiteral("已恢复自动保存的快照"));
+    return true;
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
@@ -1962,6 +1964,8 @@ void MainWindow::ensureShellMatchesMode() {
     // P1-9：按钮显示「代码模式」而界面仍是 Word 外壳，此后两次点击都无效、只能重启。
     // 这里做一次自愈：若中央控件不是当前模式对应的外壳，就强制切回来。
     if (m_activeDocHost || !m_modeHost) return;
+    // 开始页不是外壳，不能在这里被「自愈」掉；用户点击新建/打开时才会离开。
+    if (m_welcomePage && centralWidget() == m_welcomePage) return;
     paper::IUiShell* shell = m_modeHost->shell(m_lastMode);
     if (!shell || !shell->rootWidget()) return;
     if (centralWidget() == shell->rootWidget()) return;
@@ -1971,6 +1975,18 @@ void MainWindow::ensureShellMatchesMode() {
 
 void MainWindow::setViewMode(int mode, bool force) {
     mode = qBound(0, mode, 1);
+    // 开始页上没有文档：点击模式按钮视为「进入编辑器」，先把它收起来。
+    if (m_welcomePage && centralWidget() == m_welcomePage) {
+        takeCentralWidget();
+        m_welcomePage->setParent(this);
+        m_welcomePage->hide();
+        if (m_latexShell) m_latexShell->saveLayout(m_config);
+        if (m_wordShell) m_wordShell->saveLayout(m_config);
+        if (m_modeHost) m_modeHost->switchTo(mode);
+        m_lastMode = mode;
+        syncModeActions();
+        return;
+    }
     if (!force && mode == m_lastMode) {
         // 即使模式没变也做一次一致性校验：既修复失同步，也让按钮状态永远正确。
         ensureShellMatchesMode();
@@ -2673,7 +2689,146 @@ void MainWindow::addClipboardActions(QMenu* menu) {
     }
 }
 
+bool MainWindow::welcomeEnabled() const {
+    QSettings settings(paper::apppaths::settingsFile(), QSettings::IniFormat);
+    return settings.value(QStringLiteral("ui/showWelcomeOnStart"), true).toBool();
+}
+
+void MainWindow::showWelcomePage() {
+    if (m_activeDocHost) return;
+    if (!m_welcomePage) {
+        m_welcomePage = new paper::WelcomePage(welcomeEnabled(), this);
+        connect(m_welcomePage, &paper::WelcomePage::newDocumentRequested, this, [this]() {
+            hideWelcomePage();
+            onNewDocument();
+        });
+        connect(m_welcomePage, &paper::WelcomePage::openFileRequested,
+                this, &MainWindow::onOpenFile);
+        connect(m_welcomePage, &paper::WelcomePage::newFromTemplateRequested, this, [this]() {
+            hideWelcomePage();
+            onNewDocument();
+            onTemplateStyle();
+        });
+        connect(m_welcomePage, &paper::WelcomePage::openSampleRequested, this, [this]() {
+            hideWelcomePage();
+            loadSampleDocument();
+        });
+        connect(m_welcomePage, &paper::WelcomePage::openRecentRequested, this,
+                [this](const QString& path) {
+                    hideWelcomePage();
+                    if (!openFileQuiet(path)) {
+                        QMessageBox::warning(this, QStringLiteral("打开失败"),
+                                             QStringLiteral("文件不存在或无法读取：\n") + path);
+                        showWelcomePage();
+                    }
+                });
+        connect(m_welcomePage, &paper::WelcomePage::engineCheckRequested,
+                this, &MainWindow::openEngineCheck);
+        connect(m_welcomePage, &paper::WelcomePage::showOnStartupChanged, this, [](bool show) {
+            QSettings settings(paper::apppaths::settingsFile(), QSettings::IniFormat);
+            settings.setValue(QStringLiteral("ui/showWelcomeOnStart"), show);
+            settings.sync();
+        });
+    }
+
+    m_welcomePage->setRecentFiles(m_sessions.loadState().recents);
+    refreshWelcomeEngineStatus();
+
+    // 直接 setCentralWidget 会销毁旧中央控件；必须先 take 出来再隐藏，
+    // 两套 Shell 的所有权仍在 ModeHost，切回时可直接复用。
+    QWidget* old = takeCentralWidget();
+    if (old && old != m_welcomePage) {
+        old->setParent(this);
+        old->hide();
+    }
+    m_welcomePage->setParent(this);
+    setCentralWidget(m_welcomePage);
+    m_welcomePage->show();
+    setWindowTitle(QStringLiteral("Thesium %1 · 开始")
+                       .arg(QCoreApplication::applicationVersion()));
+}
+
+void MainWindow::hideWelcomePage() {
+    if (!m_welcomePage || centralWidget() != m_welcomePage) return;
+    takeCentralWidget();
+    m_welcomePage->setParent(this);
+    m_welcomePage->hide();
+    if (m_modeHost) m_modeHost->switchTo(m_lastMode);
+    syncModeActions();
+}
+
+void MainWindow::refreshWelcomeEngineStatus() {
+    if (!m_welcomePage) return;
+    const QString configured = m_config.enginePath.trimmed().isEmpty()
+                                   ? m_tectonicPath : m_config.enginePath.trimmed();
+    const QFileInfo info(configured);
+    QString resolved;
+    if (info.isAbsolute() || configured.contains(QLatin1Char('/'))
+        || configured.contains(QLatin1Char('\\'))) {
+        resolved = info.exists() ? info.absoluteFilePath() : QString();
+    } else {
+        resolved = QStandardPaths::findExecutable(configured);
+    }
+
+    const QString cacheDir = paper::effectiveBundleCacheDir(m_config.bundleCacheDir);
+    const QDir bundles(QDir(cacheDir).absoluteFilePath(QStringLiteral("bundles")));
+    const bool hasBundle = bundles.exists()
+        && !bundles.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty();
+
+    QString text;
+    bool ready = true;
+    if (resolved.isEmpty()) {
+        ready = false;
+        text = QStringLiteral("未找到编译引擎。点击「运行引擎自检」查看原因并修复。");
+    } else if (!QDir(cacheDir).exists()) {
+        text = QStringLiteral("引擎已就绪；宏包缓存目录尚未创建，首次编译会自动创建。");
+    } else if (!hasBundle) {
+        text = QStringLiteral("引擎已就绪；首次编译需联网下载宏包（约 2.8 GB）。");
+    } else {
+        text = QStringLiteral("引擎就绪，本地已有宏包缓存，可离线编译。");
+    }
+    m_welcomePage->setEngineStatus(ready, text);
+}
+
+void MainWindow::loadSampleDocument() {
+    // 可编译的演示文档：引用 key 与种子文献库一致，打开即可走完整闭环。
+    const QString demo =
+        QStringLiteral("\\section{绪论}\n\n"
+                       "随着深度学习的发展，\\textbf{自然语言处理}取得了显著进展。\n\n"
+                       "本节讨论 $E = mc^2$ 以及公式 $x_i^2 + y_i^2 = z_i^2$。\n\n"
+                       "相关研究见 \\cite{zhang2023,nature2020}，详见第 \\ref{sec:intro} 节。\n"
+                       "\\label{sec:intro}\n\n"
+                       "%% 未知宏降级为源码片段，无损往返\n"
+                       "\\newcommand{\\mycmd}[1]{\\textbf{#1}}\n"
+                       "使用 \\mycmd{测试} 验证 opaque 片段。\n");
+    m_currentFile.clear();
+    activeModel()->replaceAll(demo, QStringLiteral("load-sample"));
+    m_sourceEditor->setSourceSilently(activeModel()->source());
+    m_visualEditor->renderProjection();
+    m_dirty = false;
+    m_compileErrorLines.clear();
+    m_lastCompilePdf.clear();
+    updateTitle();
+    refreshAllPanels();
+    onHealthCheck();
+    setStatus(QStringLiteral("已打开示例论文；可直接编辑，或用「另存为」保存为自己的文件"));
+}
+
+void MainWindow::openEngineCheck() {
+    paper::EngineCheckDialog dialog(m_config, this);
+    dialog.exec();
+
+    if (dialog.configModified()) {
+        m_config = dialog.config();
+        m_config.save();
+        applyConfig();
+    }
+    if (m_welcomePage && centralWidget() == m_welcomePage) refreshWelcomeEngineStatus();
+    if (dialog.openSettingsRequested()) openSettings(2);
+}
+
 void MainWindow::onNewDocument() {
+    hideWelcomePage();
     if (m_activeDocHost) showDocumentHost(nullptr);
     m_currentFile.clear();
     // 空白论文骨架：能直接编译，不必先去查该写哪些宏包。
@@ -2729,6 +2884,8 @@ void MainWindow::onCloseDocument() {
     updateTitle();
     refreshAllPanels();
     setStatus(QStringLiteral("文档已关闭；「文件 → 新建」可开始下一篇"));
+    // 6.1.4：关闭文档后回到开始页，而不是留一个空白编辑器让人不知所措。
+    if (welcomeEnabled()) showWelcomePage();
 }
 
 void MainWindow::onExportPdfCopy() {
@@ -2930,6 +3087,7 @@ bool MainWindow::openFileQuiet(const QString& path) {
     const QString content = in.readAll();
     file.close();
 
+    hideWelcomePage();
     if (m_activeDocHost) showDocumentHost(nullptr);
     m_currentFile = path;
     m_libraryManager.setProjectFile(path);
@@ -3562,6 +3720,29 @@ void MainWindow::onCompile() {
     }
     if (m_sourceEditor->toPlainText() != activeModel()->source()) syncFromSource();
 
+    // 6.1.4（报告 P0-3 第 5 条）：编译前先确认引擎存在。
+    // 引擎缺失时以前会走完整准备流程、最后抛一个「0 错误 0 警告」的失败框；
+    // 现在直接把用户带到自检窗口，让「引擎未就绪」发生在点击之前。
+    const QString engineProfile = m_config.engineProfile.isEmpty()
+                                      ? QStringLiteral("tectonic") : m_config.engineProfile;
+    const QString engineExecutable = engineProfile == QStringLiteral("tectonic")
+                                         ? (m_config.enginePath.isEmpty() ? m_tectonicPath
+                                                                          : m_config.enginePath)
+                                         : (m_config.enginePath.isEmpty()
+                                                ? QStringLiteral("xelatex")
+                                                : m_config.enginePath);
+    {
+        const QFileInfo engineInfo(engineExecutable);
+        const QString resolved = engineInfo.isAbsolute()
+                                     ? (engineInfo.exists() ? engineInfo.absoluteFilePath() : QString())
+                                     : QStandardPaths::findExecutable(engineExecutable);
+        if (resolved.isEmpty()) {
+            setStatus(QStringLiteral("编译引擎未就绪，已打开引擎自检"));
+            openEngineCheck();
+            return;
+        }
+    }
+
     const QString sourceDir = m_currentFile.isEmpty()
         ? QString()
         : QFileInfo(m_currentFile).absoluteDir().absolutePath();
@@ -3582,15 +3763,9 @@ void MainWindow::onCompile() {
     if (!session.bibliographyFixes.isEmpty()) {
         prepNotes += QStringLiteral("；") + session.bibliographyFixes.join(QStringLiteral("；"));
     }
-    const QString engineProfile = m_config.engineProfile.isEmpty()
-                                      ? QStringLiteral("tectonic") : m_config.engineProfile;
-    const QString engineExecutable = engineProfile == QStringLiteral("tectonic")
-                                         ? m_tectonicPath
-                                         : (m_config.enginePath.isEmpty()
-                                                ? QStringLiteral("xelatex")
-                                                : m_config.enginePath);
-    setStatus(QStringLiteral("正在编译（%1）…%2")
-                  .arg(paper::EngineProfileResolver::resolve(engineProfile).name, prepNotes));
+    const QString engineProfileName =
+        paper::EngineProfileResolver::resolve(engineProfile).name;
+    setStatus(QStringLiteral("正在编译（%1）…%2").arg(engineProfileName, prepNotes));
 
     auto* watcher = new QFutureWatcher<paper::CompileResult>(this);
     m_compileWatcher = watcher;
