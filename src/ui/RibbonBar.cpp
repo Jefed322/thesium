@@ -24,12 +24,15 @@ const QStringList kTabTitles = {
 
 int RibbonBar::Group::preferredWidth() const {
     int w = 0;
-    for (QAction* a : actions) {
-        const QString text = a->text();
-        w += qMax(34, text.size() * 10 + 18);
+    // 只按可直接展示的按钮算宽度：超出的按钮走「更多」菜单，不占横向空间。
+    const int shown = visibleButtonCount();
+    for (int i = 0; i < shown; ++i) {
+        const QString text = actions.at(i)->text();
+        w += qMax(52, qMax(34, text.size() * 11 + 22));
     }
+    if (buttons.size() > shown) w += 12; // 被折叠的按钮不占宽度，只留一点呼吸空间
     for (QComboBox* c : combos) w += c->sizeHint().width() + 4;
-    return w + 16;
+    return w + 18;
 }
 
 RibbonBar::RibbonBar(QWidget* parent) : QWidget(parent) {
@@ -43,10 +46,14 @@ RibbonBar::RibbonBar(QWidget* parent) : QWidget(parent) {
     m_tabs->setShape(QTabBar::RoundedNorth);
     m_tabs->setExpanding(false);
     m_tabs->setDocumentMode(true);
+    m_tabs->setFixedHeight(32);
     root->addWidget(m_tabs);
 
     m_pages = new QStackedWidget(this);
     m_pages->setObjectName(QStringLiteral("ribbonPages"));
+    // P2-11：原内容区只有 64px，按钮被压到 22px 高、文字截断。
+    // 这里给出 96px 的内容区，配合 30px 的按钮与分组说明，接近 Word 的密度。
+    m_pages->setMinimumHeight(96);
     root->addWidget(m_pages, 1);
 
     for (const QString& title : kTabTitles) {
@@ -54,8 +61,8 @@ RibbonBar::RibbonBar(QWidget* parent) : QWidget(parent) {
         page.root = new QWidget(m_pages);
         page.root->setObjectName(QStringLiteral("ribbonPage"));
         page.layout = new QHBoxLayout(page.root);
-        page.layout->setContentsMargins(8, 6, 8, 4);
-        page.layout->setSpacing(6);
+        page.layout->setContentsMargins(10, 8, 10, 6);
+        page.layout->setSpacing(8);
         page.layout->addStretch(1);
 
         page.overflow = new QToolButton(page.root);
@@ -129,8 +136,12 @@ QAction* RibbonBar::addAction(int tab, const QString& groupName, const QString& 
     button->setObjectName(objectName);
     button->setDefaultAction(a);
     button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    // P2-11：按钮至少 30px 高，并且不再被压到只显示省略号。
+    button->setMinimumHeight(30);
+    button->setMinimumWidth(52);
     button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     group->rowLayout->addWidget(button);
+    group->buttons.append(button);
     group->actions.append(a);
     m_actions.insert(objectName, a);
     m_actionTabs.insert(objectName, tab);
@@ -208,7 +219,7 @@ void RibbonBar::relayout(Page& page) {
                                              page.root->width())) - 16;
     if (available <= 0) return;
 
-    // 只让靠前的分组保持可见；其余折叠进「更多」菜单。
+    // 第一轮：只让靠前的分组保持可见；其余整组折叠进「更多」菜单。
     int used = 0;
     int foldFrom = page.groups.size();
     for (int i = 0; i < page.groups.size(); ++i) {
@@ -217,28 +228,49 @@ void RibbonBar::relayout(Page& page) {
         else { foldFrom = i; break; }
     }
 
+    int overflowItems = 0;
     for (int i = 0; i < page.groups.size(); ++i) {
         Group* g = page.groups.at(i);
-        if (i < foldFrom) {
-            g->frame->show();
+        if (i >= foldFrom) {
+            g->frame->hide();
+            if (!g->actions.isEmpty() || !g->combos.isEmpty()) {
+                menu->addSection(g->name);
+                for (QAction* a : g->actions) {
+                    menu->addAction(a);
+                    ++overflowItems;
+                }
+                for (QComboBox* c : g->combos) {
+                    QMenu* sub = menu->addMenu(c->toolTip().isEmpty() ? c->objectName()
+                                                                      : c->toolTip());
+                    for (int row = 0; row < c->count(); ++row) {
+                        QAction* pick = sub->addAction(c->itemText(row));
+                        pick->setObjectName(c->objectName() + QStringLiteral("_item"));
+                        connect(pick, &QAction::triggered, c, [c, row]() {
+                            c->setCurrentIndex(row);
+                        });
+                    }
+                    ++overflowItems;
+                }
+            }
             continue;
         }
-        g->frame->hide();
-        if (!g->actions.isEmpty() || !g->combos.isEmpty()) {
-            menu->addSection(g->name);
-            for (QAction* a : g->actions) menu->addAction(a);
-            for (QComboBox* c : g->combos) {
-                QMenu* sub = menu->addMenu(c->toolTip().isEmpty() ? c->objectName() : c->toolTip());
-                for (int row = 0; row < c->count(); ++row) {
-                    QAction* pick = sub->addAction(c->itemText(row));
-                    pick->setObjectName(c->objectName() + QStringLiteral("_item"));
-                    connect(pick, &QAction::triggered, c, [c, row]() { c->setCurrentIndex(row); });
-                }
+
+        g->frame->show();
+        // 第二轮：组内按钮超过上限的部分折叠（P2-11：「段落」组 9 个按钮曾被截断）。
+        const int shown = g->visibleButtonCount();
+        for (int b = 0; b < g->buttons.size(); ++b) {
+            g->buttons.at(b)->setVisible(b < shown);
+        }
+        if (g->buttons.size() > shown) {
+            menu->addSection(QStringLiteral("%1（更多）").arg(g->name));
+            for (int b = shown; b < g->actions.size(); ++b) {
+                menu->addAction(g->actions.at(b));
+                ++overflowItems;
             }
         }
     }
     page.foldedCount = page.groups.size() - foldFrom;
-    page.overflow->setVisible(page.foldedCount > 0);
+    page.overflow->setVisible(overflowItems > 0);
 }
 
 void RibbonBar::relayoutAll() {

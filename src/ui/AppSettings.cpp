@@ -211,6 +211,12 @@ AppConfig AppConfig::loadFrom(QSettings& settings) {
                                           config.engineProfile).toString();
     config.enginePath = settings.value(QStringLiteral("engine/path"),
                                        config.enginePath).toString();
+    config.bundleCacheDir = settings.value(QStringLiteral("engine/bundleCacheDir"),
+                                           config.bundleCacheDir).toString();
+    config.bundleMirrorUrl = settings.value(QStringLiteral("engine/bundleMirrorUrl"),
+                                            config.bundleMirrorUrl).toString();
+    config.bundleOffline = settings.value(QStringLiteral("engine/bundleOffline"),
+                                          config.bundleOffline).toBool();
     config.encoding = settings.value(QStringLiteral("engine/encoding"),
                                      config.encoding).toString();
     config.editorFont = settings.value(QStringLiteral("editor/font"),
@@ -303,6 +309,9 @@ void AppConfig::saveTo(QSettings& settings) const {
     settings.setValue(QStringLiteral("citation/stylesDir"), stylesDir);
     settings.setValue(QStringLiteral("engine/profile"), engineProfile);
     settings.setValue(QStringLiteral("engine/path"), enginePath);
+    settings.setValue(QStringLiteral("engine/bundleCacheDir"), bundleCacheDir);
+    settings.setValue(QStringLiteral("engine/bundleMirrorUrl"), bundleMirrorUrl);
+    settings.setValue(QStringLiteral("engine/bundleOffline"), bundleOffline);
     settings.setValue(QStringLiteral("engine/encoding"), encoding);
     settings.setValue(QStringLiteral("editor/font"), editorFont);
     settings.setValue(QStringLiteral("ui/colorScheme"), colorScheme);

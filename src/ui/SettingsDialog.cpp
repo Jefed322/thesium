@@ -2,8 +2,15 @@
 
 #include "KeymapDialog.h"
 
+#include "AppPaths.h"
+
 #include <QAbstractButton>
 #include <QCheckBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QUrl>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -133,6 +140,22 @@ QWidget* SettingsDialog::createGeneralTab(const AppConfig& config) {
     m_compileTimeout->setValue(config.compileTimeoutSec);
     form->addRow(QStringLiteral("编译超时"), m_compileTimeout);
 
+    // P2-13：此前设置页到处显示 LocalLow\PaperStudio 路径，却没有「配置文件夹」入口。
+    auto* configRow = new QHBoxLayout;
+    auto* configEdit = new QLineEdit(QDir::toNativeSeparators(apppaths::configDir()), page);
+    configEdit->setObjectName(QStringLiteral("settingsConfigDir"));
+    configEdit->setReadOnly(true);
+    auto* openConfig = new QPushButton(QStringLiteral("打开"), page);
+    openConfig->setObjectName(QStringLiteral("settingsOpenConfigDir"));
+    configRow->addWidget(configEdit, 1);
+    configRow->addWidget(openConfig);
+    form->addRow(QStringLiteral("配置文件夹"), configRow);
+    connect(openConfig, &QPushButton::clicked, this, [this]() {
+        const QString dir = apppaths::configDir();
+        QDir().mkpath(dir);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    });
+
     auto* sourceGroup = new QGroupBox(QStringLiteral("在线数据源"), page);
     auto* sourceLayout = new QHBoxLayout(sourceGroup);
     for (int i = 0; i < 4; ++i) {
@@ -235,6 +258,76 @@ QWidget* SettingsDialog::createEngineTab(const AppConfig& config) {
     m_stylesDir->setObjectName(QStringLiteral("settingsStylesDir"));
     form->addRow(QStringLiteral("样式目录"), m_stylesDir);
     form->addRow(new QLabel(QStringLiteral(".ens 仅登记路径与启停，不解释、不随包分发。"), page));
+
+    // ---- P2-12 / P2-13：宏包缓存目录、镜像与离线模式 ----
+    m_bundleCacheDir = lineEdit(page, config.bundleCacheDir,
+                                QStringLiteral("留空则使用 Tectonic 默认缓存目录"));
+    m_bundleCacheDir->setObjectName(QStringLiteral("settingsBundleCacheDir"));
+    auto* cacheRow = new QHBoxLayout;
+    cacheRow->addWidget(m_bundleCacheDir, 1);
+    auto* browseCache = new QPushButton(QStringLiteral("浏览…"), page);
+    auto* openCache = new QPushButton(QStringLiteral("打开"), page);
+    auto* clearCache = new QPushButton(QStringLiteral("清理缓存"), page);
+    clearCache->setObjectName(QStringLiteral("settingsClearBundleCache"));
+    cacheRow->addWidget(browseCache);
+    cacheRow->addWidget(openCache);
+    cacheRow->addWidget(clearCache);
+    form->addRow(QStringLiteral("宏包缓存目录"), cacheRow);
+    form->addRow(new QLabel(QStringLiteral(
+                     "首次编译需要下载宏包（完整 bundle 约 2.8 GB）。把缓存目录放到空间充足的磁盘，"
+                     "或先用一次编译把缓存建好再拷贝到其他机器。"),
+                 page));
+
+    connect(browseCache, &QPushButton::clicked, this, [this]() {
+        const QString dir = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("选择宏包缓存目录"), m_bundleCacheDir->text());
+        if (!dir.isEmpty()) m_bundleCacheDir->setText(QDir::toNativeSeparators(dir));
+    });
+    connect(openCache, &QPushButton::clicked, this, [this]() {
+        QString dir = m_bundleCacheDir->text().trimmed();
+        if (dir.isEmpty()) dir = apppaths::defaultBundleCacheDir();
+        QDir().mkpath(dir);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    });
+    connect(clearCache, &QPushButton::clicked, this, [this]() {
+        QString dir = m_bundleCacheDir->text().trimmed();
+        if (dir.isEmpty()) dir = apppaths::defaultBundleCacheDir();
+        if (!QFileInfo::exists(dir)) {
+            QMessageBox::information(this, QStringLiteral("清理宏包缓存"),
+                                     QStringLiteral("缓存目录还不存在，无需清理。"));
+            return;
+        }
+        const auto answer = QMessageBox::question(
+            this, QStringLiteral("清理宏包缓存"),
+            QStringLiteral("将清空以下目录中的缓存文件：\n%1\n\n"
+                           "删除后下一次编译需要重新下载宏包，确定继续？")
+                .arg(QDir::toNativeSeparators(dir)));
+        if (answer != QMessageBox::Yes) return;
+        QDir cache(dir);
+        bool ok = true;
+        for (const QFileInfo& entry : cache.entryInfoList(
+                 QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden)) {
+            if (entry.isDir()) {
+                QDir sub(entry.absoluteFilePath());
+                ok = sub.removeRecursively() && ok;
+            } else {
+                ok = cache.remove(entry.fileName()) && ok;
+            }
+        }
+        QMessageBox::information(this, QStringLiteral("清理宏包缓存"),
+                                 ok ? QStringLiteral("缓存已清空。")
+                                    : QStringLiteral("部分文件无法删除，可能正被编译进程占用。"));
+    });
+
+    m_bundleMirror = lineEdit(page, config.bundleMirrorUrl,
+                              QStringLiteral("留空使用官方默认；可填镜像 bundle 地址"));
+    m_bundleMirror->setObjectName(QStringLiteral("settingsBundleMirror"));
+    form->addRow(QStringLiteral("宏包镜像地址"), m_bundleMirror);
+
+    m_bundleOffline = new QCheckBox(QStringLiteral("仅使用本地缓存（离线编译，缺包即失败）"), page);
+    m_bundleOffline->setObjectName(QStringLiteral("settingsBundleOffline"));
+    m_bundleOffline->setChecked(config.bundleOffline);
+    form->addRow(m_bundleOffline);
     return page;
 }
 
@@ -399,6 +492,10 @@ QWidget* SettingsDialog::createUpdateTab(const AppConfig& config) {
     return page;
 }
 
+void SettingsDialog::setCurrentTab(int index) {
+    if (m_tabs) m_tabs->setCurrentIndex(index);
+}
+
 AppConfig SettingsDialog::config() const {
     AppConfig result;
     result.tectonicPath = m_tectonicEdit->text().trimmed();
@@ -465,6 +562,9 @@ AppConfig SettingsDialog::config() const {
     result.gbtEtAl = m_gbtEtAl->text().trimmed();
     result.gbtWebAccessDate = m_gbtWebDate->isChecked();
     result.stylesDir = m_stylesDir->text().trimmed();
+    result.bundleCacheDir = m_bundleCacheDir->text().trimmed();
+    result.bundleMirrorUrl = m_bundleMirror->text().trimmed();
+    result.bundleOffline = m_bundleOffline->isChecked();
     return result;
 }
 

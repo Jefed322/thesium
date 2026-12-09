@@ -14,6 +14,8 @@ private slots:
     void sixTabsAndFormatObjects();
     void tabSwitchChangesPage();
     void narrowWidthFoldsToMenu();
+    void denseGroupFoldsExcessButtons();
+    void ribbonContentAreaIsTallEnough();
 };
 
 void TestRibbonGui::sixTabsAndFormatObjects() {
@@ -91,9 +93,58 @@ void TestRibbonGui::narrowWidthFoldsToMenu() {
     }
     QVERIFY2(found, "折叠菜单应仍能访问被隐藏的动作");
 
-    bar.setFixedWidth(1600);
+    bar.setFixedWidth(2400);
     QApplication::processEvents();
     QVERIFY(bar.overflowButton(0)->isHidden());
+}
+
+void TestRibbonGui::denseGroupFoldsExcessButtons() {
+    // P2-11：「段落」组曾塞 9 个按钮，最后一个被截断成「段间距…」。
+    paper::RibbonBar bar;
+    for (int i = 0; i < 9; ++i) {
+        bar.addAction(0, QStringLiteral("段落"), QStringLiteral("段间距%1").arg(i),
+                      QStringLiteral("paraAction%1").arg(i));
+    }
+    bar.setFixedWidth(1400);
+    bar.show();
+    QApplication::processEvents();
+
+    int visible = 0;
+    for (int i = 0; i < 9; ++i) {
+        QWidget* w = bar.findChild<QWidget*>(QStringLiteral("paraAction%1").arg(i));
+        if (w && w->isVisible()) ++visible;
+    }
+    QVERIFY2(visible <= 6, qPrintable(QString::number(visible)));
+    QVERIFY2(visible >= 5, qPrintable(QString::number(visible)));
+
+    // 折叠掉的按钮仍可从「更多」菜单访问。
+    const QMenu* menu = bar.overflowMenu(0);
+    QVERIFY(menu != nullptr);
+    int menuItems = 0;
+    for (QAction* a : menu->actions()) {
+        if (a->objectName().startsWith(QStringLiteral("paraAction"))) ++menuItems;
+    }
+    QCOMPARE(menuItems, 9 - visible);
+    QVERIFY(!bar.overflowButton(0)->isHidden());
+}
+
+void TestRibbonGui::ribbonContentAreaIsTallEnough() {
+    paper::RibbonBar bar;
+    bar.addAction(0, QStringLiteral("字体"), QStringLiteral("B"), QStringLiteral("formatBold"));
+    bar.resize(1200, 200);
+    bar.show();
+    QApplication::processEvents();
+
+    QWidget* pages = bar.findChild<QWidget*>(QStringLiteral("ribbonPages"));
+    QVERIFY(pages);
+    // 原内容区只有 64px，按钮被压到 22px 高。
+    QVERIFY2(pages->height() >= 88, qPrintable(QString::number(pages->height())));
+
+    QToolButton* bold = bar.findChild<QToolButton*>(QStringLiteral("formatBold"));
+    QVERIFY(bold);
+    QVERIFY2(bold->height() >= 28, qPrintable(QString::number(bold->height())));
+    // 文字不得被截断成省略号。
+    QVERIFY(!bold->text().contains(QChar(0x2026)));
 }
 
 QTEST_MAIN(TestRibbonGui)

@@ -122,18 +122,31 @@ void LatexModeShell::saveLayout(AppConfig& config) const {
 }
 
 void LatexModeShell::restoreLayout(const AppConfig& config) {
-    auto apply = [](QSplitter* splitter, const QString& ratio) {
+    // fallback 是「无论如何都可用」的默认比例：恢复出来的尺寸若把某个面板压到
+    // 低于它自己的最小宽度（例如从排版模式继承了极窄的大纲），就退回默认值。
+    auto apply = [](QSplitter* splitter, const QString& ratio, const QList<int>& fallback) {
         const QStringList parts = ratio.split(QLatin1Char(':'));
         if (parts.size() != 2) return;
         bool ok1 = false, ok2 = false;
         const int a = parts.at(0).toInt(&ok1);
         const int b = parts.at(1).toInt(&ok2);
-        if (ok1 && ok2 && a > 0 && b > 0) splitter->setSizes({a, b});
+        if (!ok1 || !ok2 || a <= 0 || b <= 0) return;
+        splitter->setSizes({a, b});
+
+        const QList<int> sizes = splitter->sizes();
+        for (int i = 0; i < sizes.size(); ++i) {
+            QWidget* w = splitter->widget(i);
+            if (!w || !w->isVisible()) continue;
+            if (sizes.at(i) < w->minimumWidth()) {
+                splitter->setSizes(fallback);
+                return;
+            }
+        }
     };
-    apply(m_outerSplitter, config.latexShellSplitRatio);
-    apply(m_editSplitter, config.latexEditorLogRatio);
+    apply(m_outerSplitter, config.latexShellSplitRatio, {240, 900});
+    apply(m_editSplitter, config.latexEditorLogRatio, {720, 280});
     if (m_paneSplitter && m_pdfPane && m_pdfPane->parentWidget() == m_paneSplitter) {
-        apply(m_paneSplitter, config.latexTriPaneRatio);
+        apply(m_paneSplitter, config.latexTriPaneRatio, {5000, 5000});
     }
 }
 

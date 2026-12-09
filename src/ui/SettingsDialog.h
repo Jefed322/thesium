@@ -24,6 +24,9 @@ public:
 
     AppConfig config() const;
 
+    /** 直接打开某个页签（0 常规 / 2 编译与引擎 …）。 */
+    void setCurrentTab(int index);
+
 private Q_SLOTS:
     void browseTectonic();
     void browsePandoc();
@@ -73,6 +76,9 @@ private:
     QLineEdit* m_gbtEtAl = nullptr;
     QCheckBox* m_gbtWebDate = nullptr;
     QLineEdit* m_stylesDir = nullptr;
+    QLineEdit* m_bundleCacheDir = nullptr;
+    QLineEdit* m_bundleMirror = nullptr;
+    QCheckBox* m_bundleOffline = nullptr;
 
     // 同步
     QComboBox* m_syncBackend = nullptr;

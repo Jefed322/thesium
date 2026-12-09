@@ -88,6 +88,10 @@ struct AppConfig {
     // ---- v6.1 编辑器与引擎配置（TeXstudio 映射） ----
     QString engineProfile = QStringLiteral("tectonic");
     QString enginePath;
+    // ---- 6.1.2 宏包缓存与镜像（P2-12 / P2-13）----
+    QString bundleCacheDir;       // 空 = 引擎默认（Tectonic 用户缓存目录）
+    QString bundleMirrorUrl;      // 空 = 官方默认 bundle；否则作为 --bundle 传入
+    bool bundleOffline = false;   // 仅使用本地缓存（--only-cached）
     QString encoding = QStringLiteral("UTF-8");
     QString editorFont;
     QString colorScheme = QStringLiteral("modern");

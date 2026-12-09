@@ -9,6 +9,7 @@
 
 #include "AppSettings.h"
 #include "EngineProfile.h"
+#include "CompileService.h"
 #include "SessionStore.h"
 #include "SettingsDialog.h"
 
@@ -21,6 +22,9 @@ private slots:
     void configRoundTrip();
     void settingsDialogTabs();
     void engineArgs();
+    void bundleConfigRoundTrip();
+    void compileProgressClassification();
+    void settingsDialogHasBundleFields();
     void encodingWrite();
     void bufferRestore();
 };
@@ -122,6 +126,61 @@ void TestSettingsEngine::bufferRestore() {
     QCOMPARE(restored.cursorPos, 12);
     QCOMPARE(restored.mode, QStringLiteral("source"));
     QVERIFY(store.snapshotIsNewerThanFile(restored));
+}
+
+void TestSettingsEngine::bundleConfigRoundTrip() {
+    AppConfig config = AppConfig::defaults();
+    config.bundleCacheDir = QStringLiteral("D:/cache/tectonic");
+    config.bundleMirrorUrl = QStringLiteral("https://mirror.example/default_bundle.tar");
+    config.bundleOffline = true;
+    QSettings settings;
+    config.saveTo(settings);
+    settings.sync(); // QSettings 不保证立刻落盘，另一个实例读取前先同步。
+
+    // AppConfig::load() 固定读 %APPDATA%\Thesium，这里改用同一 ini 文件的独立实例。
+    QSettings reread(settings.fileName(), QSettings::IniFormat);
+    const AppConfig loaded = AppConfig::loadFrom(reread);
+    QCOMPARE(loaded.bundleCacheDir, config.bundleCacheDir);
+    QCOMPARE(loaded.bundleMirrorUrl, config.bundleMirrorUrl);
+    QVERIFY(loaded.bundleOffline);
+}
+
+void TestSettingsEngine::compileProgressClassification() {
+    // P2-12：首次编译下载数 GB 宏包时，界面必须能说出「正在下载 / 生成格式 / 编译 / 出 PDF」。
+    CompileProgress p{QStringLiteral("准备工程"), 3, QString()};
+    p = CompileService::classifyLine(QStringLiteral("note: downloading index"), p);
+    QCOMPARE(p.stage, QStringLiteral("下载宏包"));
+    QVERIFY(p.percent >= 0 && p.percent < 60);
+
+    p = CompileService::classifyLine(QStringLiteral("note: generating format file"), p);
+    QCOMPARE(p.stage, QStringLiteral("生成格式"));
+
+    p = CompileService::classifyLine(QStringLiteral("note: Running TeX ..."), p);
+    QCOMPARE(p.stage, QStringLiteral("编译"));
+
+    p = CompileService::classifyLine(QStringLiteral("note: writing PDF"), p);
+    QCOMPARE(p.stage, QStringLiteral("出 PDF"));
+
+    // 无关日志不改变阶段，只更新 detail。
+    const QString stage = p.stage;
+    p = CompileService::classifyLine(QStringLiteral("random noise"), p);
+    QCOMPARE(p.stage, stage);
+
+    // 带百分比的下载行要被夹取到合理区间。
+    CompileProgress q{QStringLiteral("下载宏包"), 15, QString()};
+    q = CompileService::classifyLine(QStringLiteral("downloading 100%"), q);
+    QVERIFY(q.percent >= 5 && q.percent <= 55);
+}
+
+void TestSettingsEngine::settingsDialogHasBundleFields() {
+    AppConfig config = AppConfig::defaults();
+    SettingsDialog dialog(config);
+    QVERIFY(dialog.findChild<QLineEdit*>(QStringLiteral("settingsBundleCacheDir")));
+    QVERIFY(dialog.findChild<QLineEdit*>(QStringLiteral("settingsBundleMirror")));
+    QVERIFY(dialog.findChild<QWidget*>(QStringLiteral("settingsBundleOffline")));
+    QVERIFY(dialog.findChild<QLineEdit*>(QStringLiteral("settingsConfigDir")));
+    QVERIFY(dialog.findChild<QPushButton*>(QStringLiteral("settingsOpenConfigDir")));
+    QVERIFY(dialog.findChild<QPushButton*>(QStringLiteral("settingsClearBundleCache")));
 }
 
 QTEST_MAIN(TestSettingsEngine)

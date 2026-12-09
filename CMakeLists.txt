@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(PaperStudio VERSION 6.1.2 LANGUAGES CXX)
+project(PaperStudio VERSION 6.1.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -251,6 +251,8 @@ target_include_directories(PaperStudio PRIVATE src src/shell)
 target_link_libraries(PaperStudio PRIVATE paper_core paper_editor paper_compile paper_preview paper_bib paper_ui paper_shell paper_persist paper_sync paper_update paper_task paper_render
     Qt6::Widgets Qt6::Pdf Qt6::Network Qt6::Sql Qt6::Concurrent Qt6::PrintSupport)
 target_link_libraries(PaperStudio PRIVATE paper_convert)
+# 版本号单一来源：CMake 的 PROJECT_VERSION → 编译期常量 → QCoreApplication::applicationVersion()
+target_compile_definitions(PaperStudio PRIVATE THESIUM_VERSION="${PROJECT_VERSION}")
 
 # ---------------- v4.1 真实联调验证工具 ----------------
 qt_add_executable(paperstudio_verify tools/verify/main.cpp)

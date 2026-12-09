@@ -2,6 +2,10 @@
 
 #include <QMainWindow>
 #include <QFutureWatcher>
+#include <QProgressDialog>
+
+#include <atomic>
+#include <memory>
 #include <QList>
 #include <QMap>
 #include <QPair>
@@ -71,11 +75,20 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget* parent = nullptr);
+    /**
+     * @param initialFile 命令行 / 文件关联传入的 .tex 路径；为空时载入演示文档。
+     *
+     * 6.1.2：文档在构造期就完成加载，窗口几何在此之前已经确定，
+     * 因此不会再出现「先 show 出 160×28 再加载文档」的塌陷。
+     */
+    explicit MainWindow(const QString& initialFile = QString(), QWidget* parent = nullptr);
     ~MainWindow() override;
 
-    /** 命令行 / 文件关联入口：main() 在 show() 之后调用，避免加载前改动窗口几何。 */
+    /** 运行时打开外部文件（可再次调用）。 */
     void openExternalFile(const QString& path);
+
+    /** 当前视图模式：0 = 代码模式，1 = 排版模式。唯一状态源 m_lastMode。 */
+    int viewMode() const;
 
 private slots:
     void onSourceTextChanged(int cursorPos);
@@ -104,6 +117,10 @@ private slots:
     void onFixCitations();
     void onRefreshCitationFormat(const QString& styleId);
     void onSettings();
+    void onEngineSettings();
+    void onStopCompile();
+    void onShowCompileLog();
+    void onCleanBuildDir();
     void onImportCenter();
     void onExportCenter();
     void onFindDuplicates();
@@ -182,7 +199,14 @@ private:
     QWidget* activeTextTarget() const;
     void saveWindowLayout();
     void restoreWindowLayout();
-    void setViewMode(int mode);
+    void openSettings(int tab);
+    void setViewMode(int mode, bool force = false);
+    /** 按钮 checked 状态永远由 m_lastMode 派生，避免与真实外壳分叉。 */
+    void syncModeActions();
+    /** 自愈：中央控件不是当前模式的外壳时强制切回（P1-9）。 */
+    void ensureShellMatchesMode();
+    /** 编译阶段进度：由工作线程通过 QueuedConnection 投递到 GUI 线程。 */
+    void updateCompileProgress(const paper::CompileProgress& progress);
     void applyLayoutFromConfig();
     void captureLayoutToConfig();
     void syncSidePanelActions();
@@ -259,6 +283,9 @@ private:
     QTabWidget* m_sideTabs = nullptr;
 
     QFutureWatcher<paper::CompileResult>* m_compileWatcher = nullptr;
+    /** 首次编译可能下载数 GB 宏包：用模态进度条呈现阶段并可取消（P2-12）。 */
+    QProgressDialog* m_compileProgress = nullptr;
+    std::shared_ptr<std::atomic_bool> m_compileCancel;
     QSet<int> m_compileErrorLines;
     QSet<int> m_citeErrorLines;
     QStringList m_lastMissingDetails;

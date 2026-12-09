@@ -61,7 +61,12 @@ private:
         QFrame* frame = nullptr;
         QHBoxLayout* rowLayout = nullptr;
         QList<QAction*> actions;
+        /** 与 actions 一一对应的可视按钮，用于「组内超过上限折叠」时逐个隐藏。 */
+        QList<QToolButton*> buttons;
         QList<QComboBox*> combos;
+        /** 组内最多直接展示的按钮数，其余进「更多」菜单（P2-11）。 */
+        int visibleCap() const { return 6; }
+        int visibleButtonCount() const { return qMin(visibleCap(), int(buttons.size())); }
         int preferredWidth() const;
     };
     struct Page {

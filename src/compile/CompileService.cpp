@@ -1,6 +1,7 @@
 #include "CompileService.h"
 #include "EngineProfile.h"
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QFileInfo>
 #include <QDir>
 #include <QElapsedTimer>
@@ -36,24 +37,80 @@ CompileResult CompileService::compile(const QString& texPath, const QString& out
     }
     QDir().mkpath(outdir);
 
-    const QStringList args =
-        EngineProfileResolver::buildArgs(m_engineId, texPath, outdir, synctex);
+    QStringList args;
+    if (m_engineId == QStringLiteral("tectonic")) {
+        // 全局参数必须位于 `-X compile` 之前。
+        if (!m_options.bundleUrl.trimmed().isEmpty()) {
+            args << QStringLiteral("--bundle") << m_options.bundleUrl.trimmed();
+        }
+        args << EngineProfileResolver::buildArgs(m_engineId, texPath, outdir, synctex);
+        if (m_options.offline) args << QStringLiteral("--only-cached");
+    } else {
+        args = EngineProfileResolver::buildArgs(m_engineId, texPath, outdir, synctex);
+    }
 
     QProcess proc;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    if (m_engineId == QStringLiteral("tectonic") && !m_options.cacheDir.trimmed().isEmpty()) {
+        // Tectonic 0.15 用该环境变量覆盖宏包缓存目录；比命令行更稳（无版本差异）。
+        QDir().mkpath(m_options.cacheDir.trimmed());
+        env.insert(QStringLiteral("TECTONIC_CACHE_DIR"), m_options.cacheDir.trimmed());
+    }
+    proc.setProcessEnvironment(env);
+
     QElapsedTimer timer;
     timer.start();
+    report({QStringLiteral("准备工程"), 3, QString()});
     proc.start(executable, args);
-    if (!proc.waitForFinished(timeoutMs)) {
-        proc.kill();
-        proc.waitForFinished();
-        result.log = QStringLiteral("编译超时");
+    if (!proc.waitForStarted(10000)) {
+        result.log = QStringLiteral("无法启动编译引擎：") + executable;
         result.durationMs = timer.elapsed();
         return result;
     }
-    const QByteArray out = proc.readAllStandardOutput();
-    const QByteArray err = proc.readAllStandardError();
-    const QString log = QString::fromUtf8(out) + QStringLiteral("\n") + QString::fromUtf8(err);
-    result.log = log.left(20000);
+
+    QString log;
+    CompileProgress progress{QStringLiteral("下载宏包"), 5, QString()};
+    report(progress);
+
+    // 轮询而不是一次性 waitForFinished：这样才能在中途回报阶段并响应取消。
+    while (!proc.waitForFinished(200)) {
+        const QByteArray chunk = proc.readAllStandardError();
+        const QByteArray outChunk = proc.readAllStandardOutput();
+        for (const QByteArray& raw : chunk.split('\n')) {
+            const QString line = QString::fromUtf8(raw).trimmed();
+            if (line.isEmpty()) continue;
+            log += line + QLatin1Char('\n');
+            const CompileProgress next = classifyLine(line, progress);
+            if (next.stage != progress.stage || next.percent != progress.percent) {
+                progress = next;
+                report(progress);
+            }
+        }
+        for (const QByteArray& raw : outChunk.split('\n')) {
+            const QString line = QString::fromUtf8(raw).trimmed();
+            if (!line.isEmpty()) log += line + QLatin1Char('\n');
+        }
+        if (shouldCancel()) {
+            proc.kill();
+            proc.waitForFinished(2000);
+            result.cancelled = true;
+            result.log = log + QStringLiteral("\n[已取消编译]");
+            result.durationMs = timer.elapsed();
+            return result;
+        }
+        if (timer.elapsed() > timeoutMs) {
+            proc.kill();
+            proc.waitForFinished(2000);
+            result.timedOut = true;
+            result.log = log + QStringLiteral("\n[编译超时]");
+            result.durationMs = timer.elapsed();
+            return result;
+        }
+    }
+    log += QString::fromUtf8(proc.readAllStandardError());
+    log += QString::fromUtf8(proc.readAllStandardOutput());
+
+    result.log = log.left(200000);
     result.durationMs = timer.elapsed();
     result.errors = parseLog(log);
 
@@ -64,7 +121,48 @@ CompileResult CompileService::compile(const QString& texPath, const QString& out
     result.ok = proc.exitCode() == 0 && QFileInfo::exists(pdf);
     if (QFileInfo::exists(pdf)) result.pdfPath = pdf;
     if (QFileInfo::exists(syn)) result.synctexPath = syn;
+    if (result.ok) report({QStringLiteral("完成"), 100, QString()});
     return result;
+}
+
+CompileProgress CompileService::classifyLine(const QString& line, CompileProgress previous) {
+    CompileProgress p = previous;
+    p.detail = line;
+    const QString lower = line.toLower();
+
+    int percent = -1;
+    static const QRegularExpression pct(QStringLiteral("(\\d{1,3})\\s*%"));
+    const QRegularExpressionMatch m = pct.match(line);
+    if (m.hasMatch()) percent = qBound(0, m.captured(1).toInt(), 99);
+
+    if (lower.contains(QStringLiteral("downloading"))
+        || lower.contains(QStringLiteral("fetching"))) {
+        p.stage = QStringLiteral("下载宏包");
+        p.percent = percent >= 0 ? qBound(5, percent / 2, 55) : 15;
+    } else if (lower.contains(QStringLiteral("generating"))
+               || lower.contains(QStringLiteral("format file"))
+               || lower.contains(QStringLiteral("latex.fmt"))) {
+        p.stage = QStringLiteral("生成格式");
+        p.percent = 60;
+    } else if (lower.contains(QStringLiteral("running tex"))
+               || lower.contains(QStringLiteral("processing"))
+               || lower.contains(QStringLiteral("note: rerunning"))) {
+        p.stage = QStringLiteral("编译");
+        p.percent = 80;
+    } else if (lower.contains(QStringLiteral("writing"))
+               || lower.contains(QStringLiteral("pdf"))) {
+        p.stage = QStringLiteral("出 PDF");
+        p.percent = 90;
+    }
+    return p;
+}
+
+bool CompileService::shouldCancel() const {
+    return m_cancel && m_cancel->load();
+}
+
+void CompileService::report(const CompileProgress& progress) {
+    if (m_progress) m_progress(progress);
 }
 
 QVector<CompileError> CompileService::parseLog(const QString& log) {

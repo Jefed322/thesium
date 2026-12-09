@@ -96,6 +96,8 @@
 #include <QPushButton>
 #include <QTextEdit>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QInputDialog>
 #include <QFutureWatcher>
 #include <QKeySequence>
@@ -134,7 +136,7 @@ void appendStatus(QString* target, const QString& message) {
 
 } // namespace
 
-MainWindow::MainWindow(QWidget* parent)
+MainWindow::MainWindow(const QString& initialFile, QWidget* parent)
     : QMainWindow(parent),
       m_controller(&m_model),
       m_config(paper::AppConfig::load()),
@@ -155,6 +157,9 @@ MainWindow::MainWindow(QWidget* parent)
         setWindowIcon(appIcon);
     }
     resize(1440, 900);
+    // 6.1.2（P1-7）：给主窗口一个硬性下限。此前窗口可能被几何恢复或布局挤压到
+    // 160×28，客户区为 0，用户既看不到内容也无法拖动恢复。
+    setMinimumSize(960, 640);
     setDockNestingEnabled(true);
 
     setupLibrary();
@@ -251,13 +256,22 @@ MainWindow::MainWindow(QWidget* parent)
                        "%% 未知宏降级为源码片段，无损往返\n"
                        "\\newcommand{\\mycmd}[1]{\\textbf{#1}}\n"
                        "使用 \\mycmd{测试} 验证 opaque 片段。\n");
-    activeModel()->replaceAll(demo, QStringLiteral("load-demo"));
-    m_sourceEditor->setSourceSilently(activeModel()->source());
-    m_visualEditor->renderProjection();
-    onHealthCheck();
+    // 命令行 / 文件关联打开时不再先载入演示文档：既省一次投影与健康检查，
+    // 也避免「文档已加载但窗口尚未完成首次布局」的竞态（P1-7 的根因之一）。
+    if (initialFile.trimmed().isEmpty()) {
+        activeModel()->replaceAll(demo, QStringLiteral("load-demo"));
+        m_sourceEditor->setSourceSilently(activeModel()->source());
+        m_visualEditor->renderProjection();
+        onHealthCheck();
+    }
     restoreSession();
     restoreWindowLayout();
     applyCollaborationConfig();
+
+    if (!initialFile.trimmed().isEmpty()) {
+        // 几何与布局已确定，此时加载文档不会影响窗口尺寸。
+        openFileQuiet(initialFile);
+    }
 
     if (m_config.autoUpdateEnabled && !m_config.updateManifestUrl.trimmed().isEmpty()) {
         QSettings settings(paper::apppaths::settingsFile(), QSettings::IniFormat);
@@ -270,6 +284,8 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 MainWindow::~MainWindow() {
+    // 关闭窗口时让后台编译尽快退出，避免进程残留继续下载宏包。
+    if (m_compileCancel) m_compileCancel->store(true);
     delete m_collabTimer;
     delete m_collabProvider;
     delete m_crdt;
@@ -720,12 +736,14 @@ QString MainWindow::buildWorkDir() const {
 
 void MainWindow::createActions() {
     m_actSource = new QAction(QStringLiteral("代码模式"), this);
+    m_actSource->setObjectName(QStringLiteral("viewModeSourceAction"));
     m_actSource->setCheckable(true);
     m_actSource->setChecked(true);
     m_actSource->setToolTip(QStringLiteral("直接编辑 LaTeX 源码：公式、命令与导言区最准确"));
     connect(m_actSource, &QAction::triggered, this, [this]() { setViewMode(0); });
 
     m_actVisual = new QAction(QStringLiteral("排版模式"), this);
+    m_actVisual->setObjectName(QStringLiteral("viewModeVisualAction"));
     m_actVisual->setCheckable(true);
     m_actVisual->setToolTip(QStringLiteral("Word 式所见即所得编辑：正文、标题与段落格式"));
     connect(m_actVisual, &QAction::triggered, this, [this]() { setViewMode(1); });
@@ -908,6 +926,24 @@ void MainWindow::createActions() {
     QMenu* compileMenu = menuBar()->addMenu(QStringLiteral("编译"));
     compileMenu->addAction(m_actCompile);
 
+    // 第二批：编译菜单此前只有一项，出错后既不能停也不能清，只能关窗口重来。
+    QAction* stopCompile = compileMenu->addAction(QStringLiteral("停止编译"));
+    stopCompile->setObjectName(QStringLiteral("compileStopAction"));
+    stopCompile->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F5")));
+    connect(stopCompile, &QAction::triggered, this, &MainWindow::onStopCompile);
+    QAction* showLog = compileMenu->addAction(QStringLiteral("显示编译日志"));
+    showLog->setObjectName(QStringLiteral("compileShowLogAction"));
+    showLog->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+L")));
+    connect(showLog, &QAction::triggered, this, &MainWindow::onShowCompileLog);
+    compileMenu->addSeparator();
+    QAction* cleanBuild = compileMenu->addAction(QStringLiteral("清理构建目录…"));
+    cleanBuild->setObjectName(QStringLiteral("compileCleanAction"));
+    cleanBuild->setToolTip(QStringLiteral("删除 .paperstudio-build 下的中间文件（含生成的 PDF）"));
+    connect(cleanBuild, &QAction::triggered, this, &MainWindow::onCleanBuildDir);
+    QAction* engineSettings = compileMenu->addAction(QStringLiteral("引擎设置…"));
+    engineSettings->setObjectName(QStringLiteral("compileEngineSettingsAction"));
+    connect(engineSettings, &QAction::triggered, this, &MainWindow::onEngineSettings);
+
     QMenu* syncMenu = menuBar()->addMenu(QStringLiteral("同步"));
     QAction* syncNow = syncMenu->addAction(QStringLiteral("立即同步"));
     syncNow->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Y")));
@@ -936,6 +972,20 @@ void MainWindow::createActions() {
     });
 
     QMenu* viewMenu = menuBar()->addMenu(QStringLiteral("视图"));
+    // 第二批：视图菜单此前把模式、面板、布局、节点编辑混在一起，按用途分组。
+    QMenu* modeMenu = viewMenu->addMenu(QStringLiteral("模式"));
+    modeMenu->addAction(m_actSource);
+    modeMenu->addAction(m_actVisual);
+    modeMenu->addAction(m_actToggleCompare);
+
+    QMenu* panelMenu = viewMenu->addMenu(QStringLiteral("面板"));
+    panelMenu->setObjectName(QStringLiteral("viewPanelMenu"));
+    panelMenu->addAction(m_actBibliography);
+    panelMenu->addAction(m_actPdf);
+    panelMenu->addAction(m_actTriPane);
+    panelMenu->addAction(m_actTaskWorkbench);
+
+    viewMenu->addSeparator();
     // 6.1.2：默认布局可能被拖坏且没有回到可用状态的入口，这里补一键恢复。
     m_actResetLayout = viewMenu->addAction(QStringLiteral("重置布局"));
     m_actResetLayout->setObjectName(QStringLiteral("viewResetLayoutAction"));
@@ -947,20 +997,13 @@ void MainWindow::createActions() {
     focusWriting->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F11")));
     focusWriting->setToolTip(QStringLiteral("隐藏侧栏与日志，编辑器占满窗口（Ctrl+Shift+F11）"));
     connect(focusWriting, &QAction::triggered, this, &MainWindow::onFocusWriting);
-    viewMenu->addSeparator();
-    viewMenu->addAction(m_actSource);
-    viewMenu->addAction(m_actVisual);
-    viewMenu->addAction(m_actToggleCompare);
-    viewMenu->addAction(m_actTriPane);
-    viewMenu->addAction(m_actTaskWorkbench);
+
     viewMenu->addSeparator();
     QAction* editNode = viewMenu->addAction(QStringLiteral("编辑当前节点…"));
     editNode->setShortcut(QKeySequence(QStringLiteral("F2")));
     connect(editNode, &QAction::triggered, this, &MainWindow::onEditCurrentNode);
     QAction* insertNode = viewMenu->addAction(QStringLiteral("在当前节点后插入…"));
     connect(insertNode, &QAction::triggered, this, &MainWindow::onInsertCurrentNode);
-    viewMenu->addSeparator();
-    viewMenu->addAction(m_actPdf);
 
     QToolBar* toolbar = addToolBar(QStringLiteral("主工具栏"));
     toolbar->setObjectName(QStringLiteral("mainToolbar"));
@@ -1835,6 +1878,7 @@ void MainWindow::restoreSession() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
+    if (m_compileCancel) m_compileCancel->store(true);
     if (m_dirty && !activeModel()->source().isEmpty()) {
         m_sessions.saveSnapshot(currentSnapshot());
     }
@@ -1896,15 +1940,50 @@ void MainWindow::switchToVisualMode() {
     setViewMode(1);
 }
 
-void MainWindow::setViewMode(int mode) {
+void MainWindow::syncModeActions() {
+    if (!m_actSource || !m_actVisual) return;
+    // 按钮状态永远由 m_lastMode 派生，绝不反过来当作状态源。
+    const QSignalBlocker b1(m_actSource), b2(m_actVisual);
+    m_actSource->setChecked(m_lastMode == 0);
+    m_actVisual->setChecked(m_lastMode == 1);
+    if (m_ribbonBar) {
+        if (auto* a = m_ribbonBar->action(QStringLiteral("viewSource"))) {
+            const QSignalBlocker b(a);
+            a->setChecked(m_lastMode == 0);
+        }
+        if (auto* a = m_ribbonBar->action(QStringLiteral("viewVisual"))) {
+            const QSignalBlocker b(a);
+            a->setChecked(m_lastMode == 1);
+        }
+    }
+}
+
+void MainWindow::ensureShellMatchesMode() {
+    // P1-9：按钮显示「代码模式」而界面仍是 Word 外壳，此后两次点击都无效、只能重启。
+    // 这里做一次自愈：若中央控件不是当前模式对应的外壳，就强制切回来。
+    if (m_activeDocHost || !m_modeHost) return;
+    paper::IUiShell* shell = m_modeHost->shell(m_lastMode);
+    if (!shell || !shell->rootWidget()) return;
+    if (centralWidget() == shell->rootWidget()) return;
+    m_modeHost->switchTo(m_lastMode);
+    if (centralWidget() != shell->rootWidget()) setCentralWidget(shell->rootWidget());
+}
+
+void MainWindow::setViewMode(int mode, bool force) {
     mode = qBound(0, mode, 1);
-    const bool hostModeUnchanged = m_activeDocHost && m_activeDocHost->mode() == mode;
-    const bool legacyModeUnchanged =
-        !m_activeDocHost && m_modeHost && m_modeHost->currentMode() == mode
-        && m_modeHost->shell(mode)
-        && centralWidget() == m_modeHost->shell(mode)->rootWidget();
-    if (mode == m_lastMode && (hostModeUnchanged || legacyModeUnchanged)) return;
+    if (!force && mode == m_lastMode) {
+        // 即使模式没变也做一次一致性校验：既修复失同步，也让按钮状态永远正确。
+        ensureShellMatchesMode();
+        syncModeActions();
+        return;
+    }
     const QSignalBlocker b1(m_actSource), b2(m_actVisual), b3(m_actToggleCompare);
+
+    // 三种布局（代码模式三栏 / 代码模式双栏 / 排版模式）各自记住自己的分栏尺寸：
+    // 切出前把当前壳的尺寸写回配置，切入后按目标壳自己的记录恢复，
+    // 避免「在排版模式拉窄导航栏，切回代码模式后源码编辑器也跟着变窄」。
+    if (m_latexShell) m_latexShell->saveLayout(m_config);
+    if (m_wordShell) m_wordShell->saveLayout(m_config);
 
     // 切出旧壳前保存各自布局；任务文档使用自己的 Shell 栈。
     if (m_activeDocHost) {
@@ -1914,18 +1993,13 @@ void MainWindow::setViewMode(int mode) {
         m_modeHost->switchTo(mode);
     }
     m_lastMode = mode;
-    m_actSource->setChecked(mode == 0);
-    m_actVisual->setChecked(mode == 1);
+    if (!m_activeDocHost) {
+        if (mode == 0 && m_latexShell) m_latexShell->restoreLayout(m_config);
+        else if (mode == 1 && m_wordShell) m_wordShell->restoreLayout(m_config);
+    }
+    syncModeActions();
     if (m_ribbonBar) {
         m_ribbonBar->setSourceMode(false);
-        if (auto* a = m_ribbonBar->action(QStringLiteral("viewSource"))) {
-            const QSignalBlocker b(a);
-            a->setChecked(mode == 0);
-        }
-        if (auto* a = m_ribbonBar->action(QStringLiteral("viewVisual"))) {
-            const QSignalBlocker b(a);
-            a->setChecked(mode == 1);
-        }
         if (auto* a = m_ribbonBar->action(QStringLiteral("viewToggleCompare"))) {
             const QSignalBlocker b(a);
             a->setVisible(false); // v5.3 对照窗格已拆除
@@ -2175,6 +2249,7 @@ void MainWindow::connectDocumentHost(paper::DocumentEditorHost* host, int docId)
     connect(host, &paper::DocumentEditorHost::modeChanged,
             this, [this](int mode) {
                 m_lastMode = qBound(0, mode, 1);
+                syncModeActions();
                 updateModeLabel();
             });
 
@@ -2399,8 +2474,8 @@ void MainWindow::applyLayoutFromConfig() {
     if (m_latexShell) m_latexShell->restoreLayout(m_config);
     if (m_wordShell) m_wordShell->restoreLayout(m_config);
     const int mode = qBound(0, m_config.viewMode, 1);
-    m_lastMode = 1 - mode; // 强制 setViewMode 执行切换
-    setViewMode(mode);
+    m_lastMode = mode;
+    setViewMode(mode, true); // force：即便模式未变也要完整走一次切换（焦点、光标映射）
     applyPdfPanePlacement();
 }
 
@@ -2783,7 +2858,26 @@ void MainWindow::saveWindowLayout() {
 void MainWindow::restoreWindowLayout() {
     QSettings settings(paper::apppaths::settingsFile(), QSettings::IniFormat);
     const QByteArray geometry = settings.value(QStringLiteral("window/geometry")).toByteArray();
-    if (!geometry.isEmpty()) restoreGeometry(geometry);
+    bool restored = false;
+    if (!geometry.isEmpty()) restored = restoreGeometry(geometry);
+
+    // 6.1.2（P1-7）：恢复出来的几何必须仍然可用，否则会被「坏状态锁死」——
+    // 例如上次在最小化/异常状态下保存，之后每次启动都停在 160×28。
+    bool onScreen = false;
+    const QRect frame = frameGeometry();
+    for (const QScreen* s : QGuiApplication::screens()) {
+        if (s->availableGeometry().intersects(frame)) {
+            onScreen = true;
+            break;
+        }
+    }
+    if (!restored || width() < minimumWidth() || height() < minimumHeight() || !onScreen) {
+        resize(1440, 900);
+        if (const QScreen* s = screen()) {
+            const QRect avail = s->availableGeometry();
+            move(avail.center() - QPoint(width() / 2, height() / 2));
+        }
+    }
     const QByteArray state = settings.value(QStringLiteral("window/state")).toByteArray();
     if (!state.isEmpty()) restoreState(state);
     if (m_sideDock) {
@@ -2804,8 +2898,11 @@ void MainWindow::restoreWindowLayout() {
     syncSidePanelActions();
 }
 
+int MainWindow::viewMode() const { return m_lastMode; }
+
 void MainWindow::openExternalFile(const QString& path) {
-    // 由 main() 在 show() 之后调用：此时窗口已有真实尺寸，加载文档不会把窗口挤小。
+    // 6.1.2（P1-7）：只加载文档，不做任何 resize / restoreGeometry。
+    // 窗口尺寸在构造期（含 geometry 校验）已经确定，show() 之前不会被文档加载影响。
     if (!QFileInfo::exists(path)) {
         setStatus(QStringLiteral("文件不存在：") + path);
         return;
@@ -3290,14 +3387,71 @@ void MainWindow::activateSideTab(QWidget* widget) {
     m_sideTabs->setCurrentIndex(index);
 }
 
-void MainWindow::onSettings() {
+void MainWindow::onSettings() { openSettings(0); }
+
+void MainWindow::onEngineSettings() { openSettings(2); }
+
+void MainWindow::openSettings(int tab) {
     captureLayoutToConfig();
     paper::SettingsDialog dialog(m_config, this);
+    if (tab > 0) dialog.setCurrentTab(tab);
     if (dialog.exec() != QDialog::Accepted) return;
     m_config = dialog.config();
     m_config.save();
     applyConfig();
     setStatus(QStringLiteral("设置已保存"));
+}
+
+void MainWindow::onStopCompile() {
+    if (!m_compileWatcher) {
+        setStatus(QStringLiteral("当前没有正在进行的编译"));
+        return;
+    }
+    if (m_compileCancel) m_compileCancel->store(true);
+    if (m_compileProgress && m_compileProgress->isVisible()) {
+        m_compileProgress->setLabelText(QStringLiteral("正在停止编译…"));
+        m_compileProgress->setCancelButton(nullptr);
+    }
+    setStatus(QStringLiteral("正在停止编译…"));
+}
+
+void MainWindow::onShowCompileLog() {
+    if (!m_latexShell || !m_latexShell->logPanel()) return;
+    auto* panel = m_latexShell->logPanel();
+    panel->show();
+    panel->showLogTab();
+    setStatus(QStringLiteral("已显示编译日志"));
+}
+
+void MainWindow::onCleanBuildDir() {
+    const QString dir = buildWorkDir();
+    if (!QDir(dir).exists()) {
+        setStatus(QStringLiteral("构建目录不存在，无需清理"));
+        return;
+    }
+    if (m_compileWatcher) {
+        QMessageBox::information(this, QStringLiteral("清理构建目录"),
+                                 QStringLiteral("请先停止正在进行的编译。"));
+        return;
+    }
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("清理构建目录"),
+        QStringLiteral("将删除：\n%1\n\n中间产物与已生成的 PDF 会被移除，源码文件不受影响。\n"
+                       "下次编译会重新生成（首次仍可能需要下载宏包）。\n\n确定继续？")
+            .arg(QDir::toNativeSeparators(dir)));
+    if (answer != QMessageBox::Yes) return;
+
+    QDir target(dir);
+    const bool ok = target.removeRecursively();
+    if (ok) {
+        m_lastCompilePdf.clear();
+        m_compileErrorLines.clear();
+        updateErrorMarks();
+        if (m_latexShell && m_latexShell->logPanel()) m_latexShell->logPanel()->clear();
+        setStatus(QStringLiteral("构建目录已清理"));
+    } else {
+        setStatus(QStringLiteral("部分文件被占用，未能完全清理构建目录"));
+    }
 }
 
 void MainWindow::onCheckUpdate() {
@@ -3443,11 +3597,68 @@ void MainWindow::onCompile() {
     connect(watcher, &QFutureWatcher<paper::CompileResult>::finished,
             this, &MainWindow::onCompileFinished);
     const int timeoutMs = m_compileTimeoutMs;
-    watcher->setFuture(QtConcurrent::run([engineProfile, engineExecutable, session, timeoutMs]() {
+
+    // 首次编译可能要下载数 GB 宏包：给出阶段进度与取消按钮。
+    auto cancelFlag = std::make_shared<std::atomic_bool>(false);
+    m_compileCancel = cancelFlag;
+    if (!m_compileProgress) {
+        m_compileProgress = new QProgressDialog(this);
+        m_compileProgress->setObjectName(QStringLiteral("compileProgress"));
+        m_compileProgress->setWindowTitle(QStringLiteral("编译 PDF"));
+        m_compileProgress->setWindowModality(Qt::WindowModal);
+        m_compileProgress->setRange(0, 100);
+        m_compileProgress->setMinimumDuration(0);
+        m_compileProgress->setAutoClose(false);
+        m_compileProgress->setAutoReset(false);
+        m_compileProgress->setCancelButtonText(QStringLiteral("取消编译"));
+        connect(m_compileProgress, &QProgressDialog::canceled, this, [this, cancelFlag]() {
+            if (cancelFlag) cancelFlag->store(true);
+            if (m_compileProgress) {
+                m_compileProgress->setLabelText(
+                    QStringLiteral("正在取消编译…（引擎会在当前步骤结束后退出）"));
+                m_compileProgress->setCancelButton(nullptr);
+            }
+            setStatus(QStringLiteral("正在取消编译…"));
+        });
+    }
+    m_compileProgress->setLabelText(QStringLiteral("准备工程…"));
+    m_compileProgress->setValue(3);
+    m_compileProgress->show();
+
+    const paper::CompileOptions options{m_config.bundleCacheDir, m_config.bundleMirrorUrl,
+                                        m_config.bundleOffline};
+    watcher->setFuture(QtConcurrent::run([engineProfile, engineExecutable, session, timeoutMs,
+                                          options, cancelFlag, this]() {
         paper::CompileService service;
         service.setEngineProfile(engineProfile, engineExecutable);
+        service.setOptions(options);
+        service.setCancelFlag(cancelFlag);
+        // 回调用 QueuedConnection 投递到 GUI 线程；对象销毁时 Qt 会自动丢弃未投递事件。
+        service.setProgressCallback([this](const paper::CompileProgress& p) {
+            const paper::CompileProgress copy = p;
+            QMetaObject::invokeMethod(
+                this, [this, copy]() { updateCompileProgress(copy); }, Qt::QueuedConnection);
+        });
         return service.compile(session.texPath, session.outDir, true, timeoutMs);
     }));
+}
+
+void MainWindow::updateCompileProgress(const paper::CompileProgress& progress) {
+    if (!m_compileProgress || !m_compileProgress->isVisible()) return;
+    QString text = progress.stage;
+    if (progress.stage == QStringLiteral("下载宏包")) {
+        text += QStringLiteral("…首次编译需要联网下载宏包，可能需要几分钟");
+    } else if (progress.stage == QStringLiteral("生成格式")) {
+        text += QStringLiteral("…正在生成本地格式文件");
+    } else if (progress.stage == QStringLiteral("编译")) {
+        text += QStringLiteral("…");
+    }
+    if (!progress.detail.isEmpty() && progress.stage != QStringLiteral("准备工程")) {
+        text += QStringLiteral("\n") + progress.detail.left(120);
+    }
+    m_compileProgress->setLabelText(text);
+    if (progress.percent >= 0) m_compileProgress->setValue(progress.percent);
+    setStatus(QStringLiteral("编译中：") + progress.stage);
 }
 
 void MainWindow::onCompileFinished() {
@@ -3457,6 +3668,31 @@ void MainWindow::onCompileFinished() {
     watcher->deleteLater();
     if (m_compileWatcher == watcher) m_compileWatcher = nullptr;
     m_actCompile->setEnabled(true);
+    m_compileCancel.reset();
+    if (m_compileProgress) {
+        m_compileProgress->reset();
+        m_compileProgress->hide();
+        m_compileProgress->setCancelButtonText(QStringLiteral("取消编译"));
+    }
+
+    if (result.cancelled) {
+        setStatus(QStringLiteral("编译已取消"));
+        if (m_latexShell) m_latexShell->logPanel()->setResult(result, m_lineOffset);
+        m_lastCompileLog = result.log;
+        return;
+    }
+    if (result.timedOut) {
+        setStatus(QStringLiteral("编译超时：可在 文件 → 设置 → 编译与引擎 调大「编译超时」"));
+        if (m_latexShell) m_latexShell->logPanel()->setResult(result, m_lineOffset);
+        m_lastCompileLog = result.log;
+        QMessageBox::warning(
+            this, QStringLiteral("编译超时"),
+            QStringLiteral("引擎超过 %1 秒仍未结束，已终止。\n\n"
+                           "常见原因：首次下载宏包过慢（约 2.8 GB），或文档陷入死循环。\n"
+                           "可在「设置 → 编译与引擎」调大超时，或填写国内镜像 / 宏包缓存目录。")
+                .arg(m_compileTimeoutMs / 1000));
+        return;
+    }
 
     QSet<int> lines;
     QStringList messages;

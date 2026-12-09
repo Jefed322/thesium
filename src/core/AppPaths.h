@@ -66,6 +66,12 @@ inline QString taskDatabasePath()
     return QDir(configDir()).absoluteFilePath(QStringLiteral("tasks.db"));
 }
 
+/** 宏包缓存默认位置：与配置同盘，便于备份与迁移。 */
+inline QString defaultBundleCacheDir()
+{
+    return QDir(configDir()).absoluteFilePath(QStringLiteral("tectonic-cache"));
+}
+
 /**
  * 让所有 `QSettings settings;` 都写进 settingsFile()。
  * 必须在创建任何 QSettings 之前调用（main() 里紧跟 QApplication 之后）。

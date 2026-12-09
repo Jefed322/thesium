@@ -132,17 +132,19 @@ QFrame#ribbonGroup {
     background: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 8px;
-    padding: 2px;
+    padding: 3px;
 }
 QLabel#ribbonGroupCaption {
     color: #94A3B8;
     font-size: 8pt;
+    padding-top: 1px;
 }
 RibbonBar QToolButton, QToolButton#ribbonOverflow {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 5px;
-    padding: 4px 8px;
+    padding: 7px 10px;
+    min-height: 20px;
     color: #334155;
     font-size: 9pt;
 }

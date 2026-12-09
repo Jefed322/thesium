@@ -181,11 +181,22 @@ void WordModeShell::saveLayout(AppConfig& config) const {
 
 void WordModeShell::restoreLayout(const AppConfig& config) {
     const QStringList parts = config.wordShellNavRatio.split(QLatin1Char(':'));
-    if (parts.size() == 2) {
-        bool ok1 = false, ok2 = false;
-        const int a = parts.at(0).toInt(&ok1);
-        const int b = parts.at(1).toInt(&ok2);
-        if (ok1 && ok2 && a > 0 && b > 0) m_splitter->setSizes({a, b});
+    if (parts.size() != 2) return;
+    bool ok1 = false, ok2 = false;
+    const int a = parts.at(0).toInt(&ok1);
+    const int b = parts.at(1).toInt(&ok2);
+    if (!ok1 || !ok2 || a <= 0 || b <= 0) return;
+    m_splitter->setSizes({a, b});
+
+    // 纸张区被压到小于最小宽度时退回默认比例，避免出现 360×1123 的竖条纸。
+    const QList<int> sizes = m_splitter->sizes();
+    for (int i = 0; i < sizes.size(); ++i) {
+        QWidget* w = m_splitter->widget(i);
+        if (!w || !w->isVisible()) continue;
+        if (sizes.at(i) < w->minimumWidth()) {
+            m_splitter->setSizes({260, 900});
+            return;
+        }
     }
 }
 
