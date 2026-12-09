@@ -84,9 +84,30 @@ public:
     /** 从引擎输出行推断阶段与百分比（供测试直接验证）。 */
     static CompileProgress classifyLine(const QString& line, CompileProgress previous);
 
+    /**
+     * XeLaTeX 是否需要再跑一趟（6.1.5）。
+     *
+     * 交叉引用、目录、参考文献在单趟编译后都会是问号；TeX 自己会在日志里
+     * 要求「Rerun」，这里只认这些明确信号，避免无谓地多跑。
+     */
+    static bool logNeedsAnotherPass(const QString& log);
+
 private:
     bool shouldCancel() const;
     void report(const CompileProgress& progress);
+
+    CompileResult compileTectonic(const QString& executable, const QString& texPath,
+                                  const QString& outdir, bool synctex, int timeoutMs);
+    CompileResult compileXelatex(const QString& executable, const QString& texPath,
+                                 const QString& outdir, bool synctex, int timeoutMs);
+    /** 跑一趟 xelatex，把输出追加到 log；返回 false 表示启动失败。 */
+    bool runXelatexPass(const QString& executable, const QString& texPath,
+                        const QString& outdir, bool synctex, int timeoutMs, int pass,
+                        QString* log, bool* cancelled, bool* timedOut, int* exitCode);
+    /** 运行 biber / bibtex；失败只记录日志，不阻断后续 xelatex 趟次。 */
+    void runBibliographyTool(const QString& executable, const QString& tool,
+                             const QString& outdir, const QString& stem, int timeoutMs,
+                             QString* log);
 
     QString m_tectonicPath;
     QString m_engineId = QStringLiteral("tectonic");

@@ -1,6 +1,8 @@
 #include <QtTest>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -27,6 +29,13 @@ private slots:
     void settingsDialogHasBundleFields();
     void encodingWrite();
     void bufferRestore();
+    void xelatexArgsAreFileLineError();
+    void detectsBibliographyTool();
+    void parsesDistributionAndVersion();
+    void multipassSignals();
+    void parsesBangErrorFormat();
+    void engineCandidatesAreAbsolute();
+    void detectsLocalEngineIfInstalled();
 };
 
 void TestSettingsEngine::initTestCase() {
@@ -181,6 +190,101 @@ void TestSettingsEngine::settingsDialogHasBundleFields() {
     QVERIFY(dialog.findChild<QLineEdit*>(QStringLiteral("settingsConfigDir")));
     QVERIFY(dialog.findChild<QPushButton*>(QStringLiteral("settingsOpenConfigDir")));
     QVERIFY(dialog.findChild<QPushButton*>(QStringLiteral("settingsClearBundleCache")));
+}
+
+void TestSettingsEngine::xelatexArgsAreFileLineError() {
+    // -file-line-error 让 XeTeX 的错误统一成 file:line: 格式，parseLog 才定位得到。
+    const QStringList args = EngineProfileResolver::buildArgs(
+        QStringLiteral("xelatex"), QStringLiteral("main.tex"), QStringLiteral("out"), true);
+    QVERIFY(args.contains(QStringLiteral("-file-line-error")));
+    QVERIFY(args.contains(QStringLiteral("-interaction=nonstopmode")));
+}
+
+void TestSettingsEngine::detectsBibliographyTool() {
+    QCOMPARE(EngineProfileResolver::bibliographyTool(
+                 QStringLiteral("\\usepackage[backend=biber]{biblatex}")),
+             QStringLiteral("biber"));
+    QCOMPARE(EngineProfileResolver::bibliographyTool(
+                 QStringLiteral("\\bibliography{references}")),
+             QStringLiteral("bibtex"));
+    QCOMPARE(EngineProfileResolver::bibliographyTool(
+                 QStringLiteral("见 \\cite{zhang2023}")),
+             QStringLiteral("bibtex"));
+    QVERIFY(EngineProfileResolver::bibliographyTool(
+                QStringLiteral("\\section{绪论} 没有引用")).isEmpty());
+}
+
+void TestSettingsEngine::parsesDistributionAndVersion() {
+    const QString texlive = QStringLiteral(
+        "XeTeX 3.141592653-2.6-0.999996 (TeX Live 2024)\n"
+        "kpathsea version 6.4.0");
+    QCOMPARE(EngineProfileResolver::parseDistribution(texlive), QStringLiteral("TeX Live 2024"));
+    QCOMPARE(EngineProfileResolver::parseVersion(texlive),
+             QStringLiteral("3.141592653-2.6-0.999996"));
+
+    const QString miktex = QStringLiteral("MiKTeX-XeTeX 4.11 (MiKTeX 24.1)");
+    QCOMPARE(EngineProfileResolver::parseDistribution(miktex), QStringLiteral("MiKTeX 24.1"));
+    QCOMPARE(EngineProfileResolver::parseVersion(miktex), QStringLiteral("4.11"));
+
+    QCOMPARE(EngineProfileResolver::parseDistribution(QStringLiteral("Tectonic 0.15.0")),
+             QStringLiteral("Tectonic"));
+    QVERIFY(EngineProfileResolver::parseDistribution(QStringLiteral("garbage")).isEmpty());
+}
+
+void TestSettingsEngine::multipassSignals() {
+    QVERIFY(CompileService::logNeedsAnotherPass(
+        QStringLiteral("LaTeX Warning: Label(s) may have changed. Rerun to get cross-references right.")));
+    QVERIFY(CompileService::logNeedsAnotherPass(
+        QStringLiteral("Package biblatex Warning: Please (re)run Biber on the file")));
+    QVERIFY(CompileService::logNeedsAnotherPass(
+        QStringLiteral("LaTeX Warning: There were undefined references.")));
+    QVERIFY(!CompileService::logNeedsAnotherPass(
+        QStringLiteral("Output written on main.pdf (3 pages).")));
+}
+
+void TestSettingsEngine::parsesBangErrorFormat() {
+    // 未加 -file-line-error 时 XeTeX 用两行格式；老日志、第三方引擎也会这样输出。
+    const QString log = QStringLiteral(
+        "This is XeTeX, Version 3.141592653\n"
+        "! Undefined control sequence.\n"
+        "l.12 \\foo\n"
+        "! LaTeX Error: File `ctexart.cls' not found.\n");
+    const QVector<CompileError> errors = CompileService::parseLog(log);
+    QVERIFY(errors.size() >= 2);
+    QCOMPARE(errors.at(0).kind, QStringLiteral("error"));
+    QVERIFY(errors.at(0).message.contains(QStringLiteral("Undefined control sequence")));
+    QCOMPARE(errors.at(0).line, 12);
+    QVERIFY(errors.at(1).message.contains(QStringLiteral("ctexart.cls")));
+}
+
+void TestSettingsEngine::engineCandidatesAreAbsolute() {
+    // 候选清单用于「检测本机」，不应给出相对路径让人踩坑。
+    const QStringList xelatex = EngineProfileResolver::xelatexCandidates();
+    QVERIFY(!xelatex.isEmpty());
+    for (const QString& path : xelatex) {
+        QVERIFY2(QDir::isAbsolutePath(path), qPrintable(path));
+    }
+    const QStringList tectonic = EngineProfileResolver::tectonicCandidates();
+    for (const QString& path : tectonic) {
+        QVERIFY2(QDir::isAbsolutePath(path), qPrintable(path));
+    }
+}
+
+void TestSettingsEngine::detectsLocalEngineIfInstalled() {
+    // 真机验证：本机装了 TeX Live / MiKTeX 时，探测必须能直接给出可执行文件路径。
+    const QList<paper::InstalledEngine> engines =
+        EngineProfileResolver::detectInstalledEngines(4000);
+    if (engines.isEmpty()) QSKIP("本机未安装 TeX 发行版");
+    bool foundXelatex = false;
+    for (const paper::InstalledEngine& engine : engines) {
+        QVERIFY(QFileInfo(engine.path).isAbsolute());
+        QVERIFY2(QFileInfo::exists(engine.path), qPrintable(engine.path));
+        if (engine.profileId != QStringLiteral("xelatex")) continue;
+        foundXelatex = true;
+        QVERIFY2(!engine.distribution.isEmpty(), qPrintable(engine.path));
+        QVERIFY2(!engine.displayName().isEmpty(), qPrintable(engine.path));
+    }
+    QVERIFY2(foundXelatex, "本机有 TeX 发行版却未探测到 xelatex");
 }
 
 QTEST_MAIN(TestSettingsEngine)

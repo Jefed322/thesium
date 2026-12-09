@@ -714,6 +714,32 @@ QString MainWindow::resolveTectonicPath() const {
     return QStringLiteral("tectonic");
 }
 
+QString MainWindow::resolveEngineExecutable() const {
+    const QString profile = m_config.engineProfile.isEmpty() ? QStringLiteral("tectonic")
+                                                             : m_config.engineProfile;
+    QString configured = m_config.enginePath.trimmed();
+    if (configured.isEmpty() && profile == QStringLiteral("tectonic")) {
+        configured = m_tectonicPath;
+    }
+    if (configured.isEmpty() && profile != QStringLiteral("tectonic")) {
+        // 用户没指定路径：先看本机有没有装 TeX 发行版，再退回裸命令名交给 PATH。
+        const QList<paper::InstalledEngine> engines =
+            paper::EngineProfileResolver::detectInstalledEngines(1200);
+        for (const paper::InstalledEngine& engine : engines) {
+            if (engine.profileId == profile) return engine.path;
+        }
+        configured = QStringLiteral("xelatex");
+    }
+    if (configured.isEmpty()) return QString();
+
+    const QFileInfo info(configured);
+    if (info.isAbsolute() || configured.contains(QLatin1Char('/'))
+        || configured.contains(QLatin1Char('\\'))) {
+        return info.exists() ? info.absoluteFilePath() : QString();
+    }
+    return QStandardPaths::findExecutable(configured);
+}
+
 QString MainWindow::buildWorkDir() const {
     if (!m_currentFile.isEmpty()) {
         return QFileInfo(m_currentFile).absoluteDir()
@@ -2771,33 +2797,33 @@ void MainWindow::hideWelcomePage() {
 
 void MainWindow::refreshWelcomeEngineStatus() {
     if (!m_welcomePage) return;
-    const QString configured = m_config.enginePath.trimmed().isEmpty()
-                                   ? m_tectonicPath : m_config.enginePath.trimmed();
-    const QFileInfo info(configured);
-    QString resolved;
-    if (info.isAbsolute() || configured.contains(QLatin1Char('/'))
-        || configured.contains(QLatin1Char('\\'))) {
-        resolved = info.exists() ? info.absoluteFilePath() : QString();
-    } else {
-        resolved = QStandardPaths::findExecutable(configured);
-    }
-
-    const QString cacheDir = paper::effectiveBundleCacheDir(m_config.bundleCacheDir);
-    const QDir bundles(QDir(cacheDir).absoluteFilePath(QStringLiteral("bundles")));
-    const bool hasBundle = bundles.exists()
-        && !bundles.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty();
+    const QString profile = m_config.engineProfile.isEmpty() ? QStringLiteral("tectonic")
+                                                             : m_config.engineProfile;
+    const QString resolved = resolveEngineExecutable();
 
     QString text;
     bool ready = true;
     if (resolved.isEmpty()) {
         ready = false;
-        text = QStringLiteral("未找到编译引擎。点击「运行引擎自检」查看原因并修复。");
-    } else if (!QDir(cacheDir).exists()) {
-        text = QStringLiteral("引擎已就绪；宏包缓存目录尚未创建，首次编译会自动创建。");
-    } else if (!hasBundle) {
-        text = QStringLiteral("引擎已就绪；首次编译需联网下载宏包（约 2.8 GB）。");
+        text = profile == QStringLiteral("tectonic")
+                   ? QStringLiteral("未找到编译引擎。点击「运行引擎自检」查看原因并修复。")
+                   : QStringLiteral("未找到本机 XeLaTeX。安装 TeX Live / MiKTeX 后点「运行引擎自检」。");
+    } else if (profile != QStringLiteral("tectonic")) {
+        const QString name = QFileInfo(resolved).completeBaseName();
+        text = QStringLiteral("引擎就绪：%1（%2）。本机宏包由发行版管理，无需下载。")
+                   .arg(name, QDir::toNativeSeparators(QFileInfo(resolved).absolutePath()));
     } else {
-        text = QStringLiteral("引擎就绪，本地已有宏包缓存，可离线编译。");
+        const QString cacheDir = paper::effectiveBundleCacheDir(m_config.bundleCacheDir);
+        const QDir bundles(QDir(cacheDir).absoluteFilePath(QStringLiteral("bundles")));
+        const bool hasBundle = bundles.exists()
+            && !bundles.entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty();
+        if (!QDir(cacheDir).exists()) {
+            text = QStringLiteral("引擎已就绪；宏包缓存目录尚未创建，首次编译会自动创建。");
+        } else if (!hasBundle) {
+            text = QStringLiteral("引擎已就绪；首次编译需联网下载宏包（约 2.8 GB）。");
+        } else {
+            text = QStringLiteral("引擎就绪，本地已有宏包缓存，可离线编译。");
+        }
     }
     m_welcomePage->setEngineStatus(ready, text);
 }
@@ -2828,6 +2854,7 @@ void MainWindow::loadSampleDocument() {
 
 void MainWindow::openEngineCheck() {
     paper::EngineCheckDialog dialog(m_config, this);
+    dialog.setOutputDir(buildWorkDir());
     dialog.exec();
 
     if (dialog.configModified()) {
@@ -3742,18 +3769,9 @@ void MainWindow::onCompile() {
     // 现在直接把用户带到自检窗口，让「引擎未就绪」发生在点击之前。
     const QString engineProfile = m_config.engineProfile.isEmpty()
                                       ? QStringLiteral("tectonic") : m_config.engineProfile;
-    const QString engineExecutable = engineProfile == QStringLiteral("tectonic")
-                                         ? (m_config.enginePath.isEmpty() ? m_tectonicPath
-                                                                          : m_config.enginePath)
-                                         : (m_config.enginePath.isEmpty()
-                                                ? QStringLiteral("xelatex")
-                                                : m_config.enginePath);
+    const QString engineExecutable = resolveEngineExecutable();
     {
-        const QFileInfo engineInfo(engineExecutable);
-        const QString resolved = engineInfo.isAbsolute()
-                                     ? (engineInfo.exists() ? engineInfo.absoluteFilePath() : QString())
-                                     : QStandardPaths::findExecutable(engineExecutable);
-        if (resolved.isEmpty()) {
+        if (engineExecutable.isEmpty()) {
             setStatus(QStringLiteral("编译引擎未就绪，已打开引擎自检"));
             openEngineCheck();
             return;

@@ -248,6 +248,11 @@ private:
     void maybeUploadCollabSnapshot();
 
     QString resolveTectonicPath() const;
+    /**
+     * 当前引擎档案实际要用的可执行文件（6.1.5）。
+     * 顺序：配置路径 → 内置/探测到的路径 → PATH 查找；找不到时返回空串。
+     */
+    QString resolveEngineExecutable() const;
     QString buildWorkDir() const;
     void refreshOutlines();
     /** 统一刷新导航与格式状态；在源码变更后调用。 */

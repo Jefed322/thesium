@@ -1,5 +1,25 @@
 # Thesium 变更记录
 
+## 6.1.5 接入本机 TeX 发行版（2026-12-09）
+
+实机反馈：「电脑本地装了 TeX，但 Thesium 只会用内置 Tectonic，首次编译要下 2.8 GB 宏包」。
+这一版把「外部 XeLaTeX」从「透传一个命令名」做成完整编译方案：
+
+- **一键检测本机引擎**：设置 → 编译与引擎 → 「检测本机…」，扫描 PATH、`C:/texlive/<年>/bin/windows`、
+  `%LOCALAPPDATA%\Programs\MiKTeX`、`Program Files\MiKTeX*`、`/Library/TeX/texbin` 等位置，执行 `--version`
+  识别发行版与版本，列出「TeX Live 2026（XeLaTeX）」这样的条目，选中即填入路径。引擎自检窗口也做同样的探测，
+  检测到本机发行版时提供「使用已安装的引擎」。
+- **多趟编译与参考文献**：第 1 趟产出 `.aux`/`.bcf`；按源码自动判断参考文献工具（`biblatex`/`\addbibresource` → biber，
+  `\bibliography`/`\cite` → bibtex）并在同一目录执行；第 2、3 趟只在日志明确要求重跑（`Rerun to get cross-references right`、
+  `Please (re)run Biber` 等）时继续，最多三趟，病态文档不会死循环。
+- **错误可定位**：XeLaTeX 统一加 `-file-line-error -interaction=nonstopmode`，同时兼容 `! ...` + `l.12` 的两行式老输出，
+  编译面板仍按行号跳转。
+- **自检按引擎分支**：Tectonic 档案检查宏包缓存目录可写性、宏包是否已缓存、镜像连通性、缓存盘余量；
+  XeLaTeX 档案改查宏包库（`ctexart.cls`、`xeCJK.sty`）、输出目录可写性、`biber`/`bibtex` 是否存在、磁盘余量。
+- **设置页按档案联动**：只有选中 Tectonic 时才显示缓存目录 / 镜像地址 / 仅用本地缓存三项，避免对着 XeLaTeX 调无效参数。
+- **实测**：本机 TeX Live 2026（`D://texlive//2026//bin//windows`）编译 `ctexart` 中文文档成功出 PDF；
+  全量 ctest **63/63**（`engine_check` 扩到 20 项、`settings_engine` 扩到 17 项，含真机引擎探测用例）。
+
 ## 6.1.4 首启引导页与引擎自检（2026-12-09）
 
 兑现实机报告第三批第 14、15 项，把「第一分钟」和「第一次编译」的坑提前暴露：

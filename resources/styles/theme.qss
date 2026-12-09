@@ -625,6 +625,7 @@ QCheckBox#welcomeShowOnStartup { color: #64748B; background: transparent; }
 
 /* ---------- 引擎自检窗口（6.1.4） ---------- */
 QLabel#engineCheckTitle { font-size: 15pt; font-weight: 600; color: #0F172A; }
+QLabel#engineCheckProfile { color: #1D4ED8; font-weight: 600; }
 QLabel#engineCheckHeadline { color: #334155; }
 QLabel#engineCheckHeadline[engineBlocking="true"] { color: #B91C1C; font-weight: 600; }
 QLabel#engineCheckStatus { color: #64748B; }

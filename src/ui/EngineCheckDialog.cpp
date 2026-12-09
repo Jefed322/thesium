@@ -2,6 +2,7 @@
 
 #include "AppPaths.h"
 #include "CompileService.h"
+#include "EngineProfile.h"
 
 #include <QApplication>
 #include <QColor>
@@ -60,6 +61,11 @@ QString tail(const QString& text, int lines = 12)
     return all.mid(qMax(0, all.size() - lines)).join(QLatin1Char('\n'));
 }
 
+QString profileDisplayName(const QString& id)
+{
+    return EngineProfileResolver::resolve(id).name;
+}
+
 } // namespace
 
 EngineCheckDialog::EngineCheckDialog(const AppConfig& config, QWidget* parent)
@@ -67,15 +73,20 @@ EngineCheckDialog::EngineCheckDialog(const AppConfig& config, QWidget* parent)
     setObjectName(QStringLiteral("engineCheckDialog"));
     setWindowTitle(QStringLiteral("引擎自检"));
     setMinimumSize(780, 560);
-    resize(860, 640);
+    resize(880, 660);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(20, 18, 20, 16);
-    layout->setSpacing(12);
+    layout->setSpacing(10);
 
     auto* title = new QLabel(QStringLiteral("编译引擎自检"), this);
     title->setObjectName(QStringLiteral("engineCheckTitle"));
     layout->addWidget(title);
+
+    m_engineLine = new QLabel(this);
+    m_engineLine->setObjectName(QStringLiteral("engineCheckProfile"));
+    m_engineLine->setWordWrap(true);
+    layout->addWidget(m_engineLine);
 
     m_headline = new QLabel(QStringLiteral("正在检查…"), this);
     m_headline->setObjectName(QStringLiteral("engineCheckHeadline"));
@@ -114,6 +125,13 @@ EngineCheckDialog::EngineCheckDialog(const AppConfig& config, QWidget* parent)
     connect(m_fixButton, &QPushButton::clicked, this, &EngineCheckDialog::applyFixes);
     buttons->addWidget(m_fixButton);
 
+    m_switchButton = new QPushButton(QStringLiteral("改用本机引擎"), this);
+    m_switchButton->setObjectName(QStringLiteral("engineCheckSwitchButton"));
+    m_switchButton->setToolTip(QStringLiteral("切换到本机已安装的 TeX Live / MiKTeX"));
+    m_switchButton->setEnabled(false);
+    connect(m_switchButton, &QPushButton::clicked, this, &EngineCheckDialog::useDetectedEngine);
+    buttons->addWidget(m_switchButton);
+
     m_downloadButton = new QPushButton(QStringLiteral("预下载宏包…"), this);
     m_downloadButton->setObjectName(QStringLiteral("engineCheckDownloadButton"));
     m_downloadButton->setToolTip(QStringLiteral("编译一篇最小文档，把首次编译的宏包下载提前完成"));
@@ -139,25 +157,64 @@ EngineCheckDialog::EngineCheckDialog(const AppConfig& config, QWidget* parent)
     runCheck();
 }
 
+void EngineCheckDialog::detectAlternatives()
+{
+    if (m_detectedOnce) return;
+    m_detectedOnce = true;
+    // 只跑一次：每次 --version 都要起进程，重复探测会让「重新检测」变慢。
+    m_detected = EngineProfileResolver::detectInstalledEngines(1800);
+}
+
+const InstalledEngine* EngineCheckDialog::alternativeForCurrent() const
+{
+    const QString current = m_config.engineProfile.isEmpty() ? QStringLiteral("tectonic")
+                                                             : m_config.engineProfile;
+    // 优先推荐另一个档案；同档案的另一个安装路径也算备选（例如便携包 tectonic 缺失）。
+    for (const InstalledEngine& engine : m_detected) {
+        if (engine.profileId != current) return &engine;
+    }
+    for (const InstalledEngine& engine : m_detected) {
+        if (engine.profileId == current
+            && QFileInfo(engine.path) != QFileInfo(m_facts.enginePath)) {
+            return &engine;
+        }
+    }
+    return nullptr;
+}
+
 void EngineCheckDialog::runCheck()
 {
     if (m_busy) return;
     m_busy = true;
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    m_statusLine->setText(QStringLiteral("正在检测引擎、缓存与网络…"));
+    m_statusLine->setText(QStringLiteral("正在检测引擎、宏包与网络…"));
 
+    detectAlternatives();
+
+    const QString profile = m_config.engineProfile.isEmpty() ? QStringLiteral("tectonic")
+                                                             : m_config.engineProfile;
     EngineCheckInput input;
+    input.engineProfile = profile;
+    input.enginePath = m_config.enginePath;
     input.tectonicPath = m_config.tectonicPath;
     input.cacheDir = m_config.bundleCacheDir;
     input.mirrorUrl = m_config.bundleMirrorUrl;
     input.offline = m_config.bundleOffline;
+    input.outputDir = m_outputDir;
     input.checkVersion = true;
-    input.checkNetwork = !m_config.bundleOffline;
+    input.checkNetwork = !m_config.bundleOffline && profile == QStringLiteral("tectonic");
     m_facts = gatherEngineFacts(input);
 
     // 配置为空时，把实际生效的默认缓存目录显示出来，用户才知道问题出在哪。
     if (m_config.bundleCacheDir.trimmed().isEmpty()) {
         m_facts.cacheConfigured = false;
+    }
+
+    if (const InstalledEngine* alt = alternativeForCurrent()) {
+        m_facts.hasAlternative = true;
+        m_facts.alternativeProfile = alt->profileId;
+        m_facts.alternativePath = alt->path;
+        m_facts.alternativeName = alt->displayName();
     }
 
     const EngineCheckReport report = evaluateEngine(m_facts);
@@ -200,17 +257,66 @@ void EngineCheckDialog::refreshTable(const EngineCheckReport& report)
     m_headline->style()->unpolish(m_headline);
     m_headline->style()->polish(m_headline);
 
+    const QString profile = m_facts.profile.isEmpty() ? QStringLiteral("tectonic")
+                                                      : m_facts.profile;
+    QString engineText = QStringLiteral("当前引擎：%1").arg(profileDisplayName(profile));
+    if (!m_facts.distribution.isEmpty()) {
+        engineText += QStringLiteral("（%1）").arg(m_facts.distribution);
+    }
+    if (m_facts.hasAlternative) {
+        engineText += QStringLiteral("　·　检测到本机：%1").arg(m_facts.alternativeName);
+    }
+    m_engineLine->setText(engineText);
+
+    const bool tectonic = profile == QStringLiteral("tectonic");
     const bool hasBundle = m_facts.cacheHasBundle;
-    m_downloadButton->setEnabled(m_facts.binaryFound && !hasBundle && !m_busy);
+    m_downloadButton->setVisible(tectonic);
+    m_downloadButton->setEnabled(tectonic && m_facts.binaryFound && !hasBundle && !m_busy);
     m_downloadButton->setToolTip(
         hasBundle ? QStringLiteral("本地已有宏包缓存，无需下载")
                   : QStringLiteral("编译一篇最小文档，把首次编译的宏包下载提前完成"));
     m_fixButton->setEnabled(!m_busy);
-    m_statusLine->setText(
-        QStringLiteral("引擎：%1　缓存目录：%2")
-            .arg(m_facts.binaryFound ? QDir::toNativeSeparators(m_facts.enginePath)
-                                     : QStringLiteral("未找到"),
-                 QDir::toNativeSeparators(m_facts.cacheDir)));
+    m_switchButton->setEnabled(!m_busy && m_facts.hasAlternative);
+    m_switchButton->setToolTip(
+        m_facts.hasAlternative
+            ? QStringLiteral("切换到 %1").arg(m_facts.alternativeName)
+            : QStringLiteral("未检测到其他可用的本机 TeX 引擎"));
+
+    if (tectonic) {
+        m_statusLine->setText(
+            QStringLiteral("引擎：%1　缓存目录：%2")
+                .arg(m_facts.binaryFound ? QDir::toNativeSeparators(m_facts.enginePath)
+                                         : QStringLiteral("未找到"),
+                     QDir::toNativeSeparators(m_facts.cacheDir)));
+    } else {
+        m_statusLine->setText(
+            QStringLiteral("引擎：%1　输出目录：%2")
+                .arg(m_facts.binaryFound ? QDir::toNativeSeparators(m_facts.enginePath)
+                                         : QStringLiteral("未找到"),
+                     m_outputDir.isEmpty() ? QStringLiteral("（编译时确定）")
+                                           : QDir::toNativeSeparators(m_outputDir)));
+    }
+}
+
+void EngineCheckDialog::useDetectedEngine()
+{
+    const InstalledEngine* alt = alternativeForCurrent();
+    if (!alt) {
+        QMessageBox::information(this, QStringLiteral("没有可切换的引擎"),
+                                 QStringLiteral("未检测到其他可用的本机 TeX 引擎。"));
+        return;
+    }
+    m_config.engineProfile = alt->profileId;
+    m_config.enginePath = alt->path;
+    if (alt->profileId == QStringLiteral("tectonic")) {
+        m_config.tectonicPath = alt->path;
+    }
+    // 切到 XeLaTeX 后「仅本地缓存」与宏包镜像都不再适用，顺手关掉，避免下次误判。
+    if (alt->profileId != QStringLiteral("tectonic")) m_config.bundleOffline = false;
+    m_config.save();
+    m_modified = true;
+    m_detectedOnce = false;   // 档案变了，备选列表要重算
+    runCheck();
 }
 
 void EngineCheckDialog::applyFixes()
@@ -239,6 +345,20 @@ void EngineCheckDialog::applyFixes()
             m_config.bundleOffline = false;
             done << QStringLiteral("已关闭「仅使用本地缓存」");
             m_modified = true;
+        } else if (item.fix == QStringLiteral("use-detected-engine")) {
+            if (const InstalledEngine* alt = alternativeForCurrent()) {
+                m_config.engineProfile = alt->profileId;
+                m_config.enginePath = alt->path;
+                if (alt->profileId == QStringLiteral("tectonic")) {
+                    m_config.tectonicPath = alt->path;
+                }
+                if (alt->profileId != QStringLiteral("tectonic")) m_config.bundleOffline = false;
+                done << QStringLiteral("已改用 %1").arg(alt->displayName());
+                m_modified = true;
+                m_detectedOnce = false;
+            } else {
+                manual << QStringLiteral("%1：%2").arg(item.title, item.advice);
+            }
         } else if (item.fix == QStringLiteral("open-settings")) {
             manual << QStringLiteral("%1：%2").arg(item.title, item.advice);
         }
@@ -266,6 +386,13 @@ void EngineCheckDialog::applyFixes()
 void EngineCheckDialog::predownloadBundle()
 {
     if (m_busy) return;
+    if (m_facts.profile != QStringLiteral("tectonic")) {
+        QMessageBox::information(
+            this, QStringLiteral("无需预下载"),
+            QStringLiteral("本机 XeLaTeX 的宏包由发行版自己管理，"
+                           "不需要 Tectonic 的宏包缓存。"));
+        return;
+    }
     if (!m_facts.binaryFound) {
         QMessageBox::warning(this, QStringLiteral("无法下载"),
                              QStringLiteral("还没有找到 tectonic 可执行文件，请先修复引擎路径。"));

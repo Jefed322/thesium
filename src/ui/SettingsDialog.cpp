@@ -3,12 +3,15 @@
 #include "KeymapDialog.h"
 
 #include "AppPaths.h"
+#include "EngineProfile.h"
 
 #include <QAbstractButton>
+#include <QApplication>
 #include <QCheckBox>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QMessageBox>
 #include <QUrl>
 #include <QComboBox>
@@ -219,15 +222,44 @@ QWidget* SettingsDialog::createEngineTab(const AppConfig& config) {
 
     m_engineProfile = new QComboBox(page);
     m_engineProfile->setObjectName(QStringLiteral("settingsEngineProfile"));
-    m_engineProfile->addItem(QStringLiteral("Tectonic（默认）"), QStringLiteral("tectonic"));
-    m_engineProfile->addItem(QStringLiteral("外部 XeLaTeX"), QStringLiteral("xelatex"));
+    m_engineProfile->addItem(QStringLiteral("Tectonic（内置，自动下载宏包）"),
+                             QStringLiteral("tectonic"));
+    m_engineProfile->addItem(QStringLiteral("本机 XeLaTeX（TeX Live / MiKTeX）"),
+                             QStringLiteral("xelatex"));
     m_engineProfile->setCurrentIndex(m_engineProfile->findData(config.engineProfile));
     form->addRow(QStringLiteral("编译引擎"), m_engineProfile);
 
+    auto* engineRow = new QHBoxLayout;
     m_enginePath = lineEdit(page, config.enginePath,
-                            QStringLiteral("XeLaTeX 留空则从 PATH 查找"));
+                            QStringLiteral("留空则自动探测本机 TeX 安装，再从 PATH 查找"));
     m_enginePath->setObjectName(QStringLiteral("settingsEnginePath"));
-    form->addRow(QStringLiteral("可执行文件"), m_enginePath);
+    engineRow->addWidget(m_enginePath, 1);
+    auto* detectEngine = new QPushButton(QStringLiteral("检测本机…"), page);
+    detectEngine->setObjectName(QStringLiteral("settingsDetectEngine"));
+    detectEngine->setToolTip(QStringLiteral("扫描 TeX Live / MiKTeX / Tectonic 并填入路径"));
+    engineRow->addWidget(detectEngine);
+    auto* browseEngine = new QPushButton(QStringLiteral("浏览…"), page);
+    engineRow->addWidget(browseEngine);
+    form->addRow(QStringLiteral("可执行文件"), engineRow);
+    form->addRow(new QLabel(
+        QStringLiteral("本机已装 TeX Live / MiKTeX 时，直接用它的 XeLaTeX 即可，"
+                       "不必下载 Tectonic 的 2.8 GB 宏包。"),
+        page));
+
+    connect(detectEngine, &QPushButton::clicked, this,
+            &SettingsDialog::detectInstalledEngines);
+    connect(browseEngine, &QPushButton::clicked, this, [this]() {
+        const QString path = QFileDialog::getOpenFileName(
+            this, QStringLiteral("选择编译引擎可执行文件"), m_enginePath->text(),
+#if defined(Q_OS_WIN)
+            QStringLiteral("可执行文件 (*.exe);;所有文件 (*.*)"));
+#else
+            QStringLiteral("所有文件 (*)"));
+#endif
+        if (!path.isEmpty()) m_enginePath->setText(QDir::toNativeSeparators(path));
+    });
+    connect(m_engineProfile, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { updateEngineProfileUi(); });
 
     m_encoding = new QComboBox(page);
     m_encoding->setObjectName(QStringLiteral("settingsEncoding"));
@@ -259,24 +291,28 @@ QWidget* SettingsDialog::createEngineTab(const AppConfig& config) {
     form->addRow(QStringLiteral("样式目录"), m_stylesDir);
     form->addRow(new QLabel(QStringLiteral(".ens 仅登记路径与启停，不解释、不随包分发。"), page));
 
-    // ---- P2-12 / P2-13：宏包缓存目录、镜像与离线模式 ----
-    m_bundleCacheDir = lineEdit(page, config.bundleCacheDir,
+    // ---- P2-12 / P2-13：宏包缓存目录、镜像与离线模式（仅 Tectonic 生效）----
+    m_tectonicOnlyBox = new QWidget(page);
+    auto* tectonicForm = new QFormLayout(m_tectonicOnlyBox);
+    tectonicForm->setContentsMargins(0, 0, 0, 0);
+
+    m_bundleCacheDir = lineEdit(m_tectonicOnlyBox, config.bundleCacheDir,
                                 QStringLiteral("留空则使用 Tectonic 默认缓存目录"));
     m_bundleCacheDir->setObjectName(QStringLiteral("settingsBundleCacheDir"));
     auto* cacheRow = new QHBoxLayout;
     cacheRow->addWidget(m_bundleCacheDir, 1);
-    auto* browseCache = new QPushButton(QStringLiteral("浏览…"), page);
-    auto* openCache = new QPushButton(QStringLiteral("打开"), page);
-    auto* clearCache = new QPushButton(QStringLiteral("清理缓存"), page);
+    auto* browseCache = new QPushButton(QStringLiteral("浏览…"), m_tectonicOnlyBox);
+    auto* openCache = new QPushButton(QStringLiteral("打开"), m_tectonicOnlyBox);
+    auto* clearCache = new QPushButton(QStringLiteral("清理缓存"), m_tectonicOnlyBox);
     clearCache->setObjectName(QStringLiteral("settingsClearBundleCache"));
     cacheRow->addWidget(browseCache);
     cacheRow->addWidget(openCache);
     cacheRow->addWidget(clearCache);
-    form->addRow(QStringLiteral("宏包缓存目录"), cacheRow);
-    form->addRow(new QLabel(QStringLiteral(
+    tectonicForm->addRow(QStringLiteral("宏包缓存目录"), cacheRow);
+    tectonicForm->addRow(new QLabel(QStringLiteral(
                      "首次编译需要下载宏包（完整 bundle 约 2.8 GB）。把缓存目录放到空间充足的磁盘，"
                      "或先用一次编译把缓存建好再拷贝到其他机器。"),
-                 page));
+                 m_tectonicOnlyBox));
 
     connect(browseCache, &QPushButton::clicked, this, [this]() {
         const QString dir = QFileDialog::getExistingDirectory(
@@ -319,16 +355,72 @@ QWidget* SettingsDialog::createEngineTab(const AppConfig& config) {
                                     : QStringLiteral("部分文件无法删除，可能正被编译进程占用。"));
     });
 
-    m_bundleMirror = lineEdit(page, config.bundleMirrorUrl,
+    m_bundleMirror = lineEdit(m_tectonicOnlyBox, config.bundleMirrorUrl,
                               QStringLiteral("留空使用官方默认；可填镜像 bundle 地址"));
     m_bundleMirror->setObjectName(QStringLiteral("settingsBundleMirror"));
-    form->addRow(QStringLiteral("宏包镜像地址"), m_bundleMirror);
+    tectonicForm->addRow(QStringLiteral("宏包镜像地址"), m_bundleMirror);
 
-    m_bundleOffline = new QCheckBox(QStringLiteral("仅使用本地缓存（离线编译，缺包即失败）"), page);
+    m_bundleOffline = new QCheckBox(QStringLiteral("仅使用本地缓存（离线编译，缺包即失败）"),
+                                    m_tectonicOnlyBox);
     m_bundleOffline->setObjectName(QStringLiteral("settingsBundleOffline"));
     m_bundleOffline->setChecked(config.bundleOffline);
-    form->addRow(m_bundleOffline);
+    tectonicForm->addRow(m_bundleOffline);
+
+    form->addRow(m_tectonicOnlyBox);
+    updateEngineProfileUi();
     return page;
+}
+
+void SettingsDialog::updateEngineProfileUi()
+{
+    const bool tectonic =
+        m_engineProfile->currentData().toString() == QStringLiteral("tectonic");
+    if (m_tectonicOnlyBox) m_tectonicOnlyBox->setEnabled(tectonic);
+    if (m_tectonicOnlyBox) {
+        m_tectonicOnlyBox->setToolTip(
+            tectonic ? QString()
+                     : QStringLiteral("本机 XeLaTeX 的宏包由发行版管理，"
+                                      "缓存目录与镜像只对 Tectonic 生效。"));
+    }
+}
+
+void SettingsDialog::detectInstalledEngines()
+{
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const QList<paper::InstalledEngine> engines =
+        paper::EngineProfileResolver::detectInstalledEngines(2500);
+    QApplication::restoreOverrideCursor();
+
+    if (engines.isEmpty()) {
+        QMessageBox::information(
+            this, QStringLiteral("未检测到本机引擎"),
+            QStringLiteral(
+                "没有在 PATH、C:\\texlive 或 MiKTeX 的常见安装位置找到可用的 TeX 引擎。\n\n"
+                "可以：\n"
+                "1. 安装 TeX Live 或 MiKTeX（含 ctex 宏包），再点一次「检测本机…」；\n"
+                "2. 或继续使用内置 Tectonic（首次编译会下载宏包）；\n"
+                "3. 或用「浏览…」手动指定 xelatex.exe。"));
+        return;
+    }
+
+    QStringList labels;
+    for (const paper::InstalledEngine& engine : engines) {
+        labels << QStringLiteral("%1\n    %2")
+                      .arg(engine.displayName(), QDir::toNativeSeparators(engine.path));
+    }
+    bool ok = false;
+    const QString chosen = QInputDialog::getItem(
+        this, QStringLiteral("检测到 %1 个本机引擎").arg(engines.size()),
+        QStringLiteral("选择要使用的引擎（切换后立即用于编译）："), labels, 0, false, &ok);
+    if (!ok || chosen.isEmpty()) return;
+
+    const int index = labels.indexOf(chosen);
+    if (index < 0 || index >= engines.size()) return;
+    const paper::InstalledEngine& engine = engines.at(index);
+
+    m_engineProfile->setCurrentIndex(m_engineProfile->findData(engine.profileId));
+    m_enginePath->setText(QDir::toNativeSeparators(engine.path));
+    updateEngineProfileUi();
 }
 
 QWidget* SettingsDialog::createKeymapTab() {

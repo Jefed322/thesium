@@ -26,9 +26,16 @@ private slots:
     void viewMenuGroupsPanelActions();
     void helpMenuOpensWelcomePage();
     void welcomePageStartsNewDocument();
+
+private:
+    // 测试必须与用户真实配置隔离：真实配置里有上次会话、未保存快照与
+    // maximized=true，会让用例弹「恢复未保存内容」或按离屏 800×600 最大化。
+    QTemporaryDir m_configDir;
 };
 
 void TestMainWindowMenu::initTestCase() {
+    QVERIFY(m_configDir.isValid());
+    qputenv("APPDATA", m_configDir.path().toLocal8Bit());
     QCoreApplication::setApplicationVersion(QStringLiteral("6.1.4"));
 }
 

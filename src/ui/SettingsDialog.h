@@ -32,10 +32,13 @@ private Q_SLOTS:
     void browsePandoc();
     void browseLibrary();
     void browseSyncRoot();
+    void detectInstalledEngines();
     void onSyncBackendChanged(int index);
     void restoreDefaults();
 
 private:
+    /** 档案切换后，Tectonic 专属配置（缓存/镜像/离线）只在 Tectonic 下可用。 */
+    void updateEngineProfileUi();
     QWidget* createGeneralTab(const AppConfig& config);
     QWidget* createEditorTab(const AppConfig& config);
     QWidget* createEngineTab(const AppConfig& config);
@@ -79,6 +82,7 @@ private:
     QLineEdit* m_bundleCacheDir = nullptr;
     QLineEdit* m_bundleMirror = nullptr;
     QCheckBox* m_bundleOffline = nullptr;
+    QWidget* m_tectonicOnlyBox = nullptr;   // 缓存 / 镜像 / 离线：仅 Tectonic 档案有效
 
     // 同步
     QComboBox* m_syncBackend = nullptr;

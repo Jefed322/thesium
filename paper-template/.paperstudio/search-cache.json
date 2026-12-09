@@ -1,0 +1,160 @@
+{
+    "arxiv|{ecma-376}: office open xml file formats --- part 1: fundamentals and markup language reference": {
+        "ts": 1796378157,
+        "value": [
+            {
+                "abstractText": "This Master thesis examines issues of interoperability and integration between the Classic Information Science (CIS) and Quantum Information Science (QIS). It provides a short introduction to the Extensible Markup Language (XML) and proceeds to describe the development steps that have lead to a prototype XML specification for quantum computing (QIS-XML). QIS-XML is a proposed framework, based on the widely used standard (XML) to describe, visualize, exchange and process quantum gates and quantum circuits. It also provides a potential approach to a generic programming language for quantum computers through the concept of XML driven compilers. Examples are provided for the description of commonly used quantum gates and circuits, accompanied with tools to visualize them in standard web browsers. An algorithmic example is also presented, performing a simple addition operation with quantum circuits and running the program on a quantum computer simulator. Overall, this initial effort demonstrates how XML technologies could be at the core of the architecture for describing and programming quantum computers. By leveraging a widely accepted standard, QIS-XML also builds a bridge between classic and quantum IT, which could foster the acceptance of QIS by the ICT community and facilitate the understanding of quantum technology by IT experts. This would support the consolidation of Classic Information Science and Quantum Information Science into a Complete Information Science, a challenge that could be referred to as the \"Information Science Grand Unification Challenge\".",
+                "authors": [
+                    "Pascal Heus",
+                    "Richard Gomez"
+                ],
+                "doi": "",
+                "pdfUrl": "https://arxiv.org/pdf/1106.2684v1.pdf",
+                "source": "arxiv",
+                "sourceId": "1106.2684v1",
+                "title": "QIS-XML: An Extensible Markup Language for Quantum Information Science",
+                "type": "article",
+                "url": "http://arxiv.org/abs/1106.2684v1",
+                "venue": "",
+                "year": "2011"
+            },
+            {
+                "abstractText": "We describe an XML file format for storing data from computations in algebra and geometry. We also present a formal specification based on a RELAX-NG schema.",
+                "authors": [
+                    "Ewgenij Gawrilow",
+                    "Simon Hampe",
+                    "Michael Joswig"
+                ],
+                "doi": "",
+                "pdfUrl": "https://arxiv.org/pdf/1605.05057v1.pdf",
+                "source": "arxiv",
+                "sourceId": "1605.05057v1",
+                "title": "The polymake XML file format",
+                "type": "article",
+                "url": "http://arxiv.org/abs/1605.05057v1",
+                "venue": "",
+                "year": "2016"
+            },
+            {
+                "abstractText": "Structured prompting with XML tags has emerged as an effective way to steer large language models (LLMs) toward parseable, schema-adherent outputs in real-world systems. We develop a logic-first treatment of XML prompting that unifies (i) grammar-constrained decoding, (ii) fixed-point semantics over lattices of hierarchical prompts, and (iii) convergent human-AI interaction loops. We formalize a complete lattice of XML trees under a refinement order and prove that monotone prompt-to-prompt operators admit least fixed points (Knaster-Tarski) that characterize steady-state protocols; under a task-aware contraction metric on trees, we further prove Banach-style convergence of iterative guidance. We instantiate these results with context-free grammars (CFGs) for XML schemas and show how constrained decoding guarantees well-formedness while preserving task performance. A set of multi-layer human-AI interaction recipes demonstrates practical deployment patterns, including multi-pass \"plan $\\to$ verify $\\to$ revise\" routines and agentic tool use. We provide mathematically complete proofs and tie our framework to recent advances in grammar-aligned decoding, chain-of-verification, and programmatic prompting.",
+                "authors": [
+                    "Faruk Alpay",
+                    "Taylan Alpay"
+                ],
+                "doi": "",
+                "pdfUrl": "https://arxiv.org/pdf/2509.08182v1.pdf",
+                "source": "arxiv",
+                "sourceId": "2509.08182v1",
+                "title": "XML Prompting as Grammar-Constrained Interaction: Fixed-Point Semantics, Convergence Guarantees, and Human-AI Protocols",
+                "type": "article",
+                "url": "http://arxiv.org/abs/2509.08182v1",
+                "venue": "",
+                "year": "2025"
+            }
+        ]
+    },
+    "crossref|{ecma-376}: office open xml file formats --- part 1: fundamentals and markup language reference": {
+        "ts": 1796378157,
+        "value": [
+            {
+                "abstractText": "",
+                "authors": [
+                ],
+                "doi": "10.3403/30253777u",
+                "pdfUrl": "",
+                "source": "crossref",
+                "sourceId": "",
+                "title": "Information technology. Document description and processing languages. Office Open XML File Formats",
+                "type": "misc",
+                "url": "https://doi.org/10.3403/30253777u",
+                "venue": "",
+                "year": ""
+            },
+            {
+                "abstractText": "",
+                "authors": [
+                ],
+                "doi": "10.3403/30283512",
+                "pdfUrl": "",
+                "source": "crossref",
+                "sourceId": "",
+                "title": "Information technology. Document description and processing languages. Office Open XML File Formats",
+                "type": "misc",
+                "url": "https://doi.org/10.3403/30283512",
+                "venue": "",
+                "year": ""
+            },
+            {
+                "abstractText": "",
+                "authors": [
+                ],
+                "doi": "10.3403/30295509u",
+                "pdfUrl": "",
+                "source": "crossref",
+                "sourceId": "",
+                "title": "Information technology. Document description and processing languages. Office Open XML File Formats",
+                "type": "misc",
+                "url": "https://doi.org/10.3403/30295509u",
+                "venue": "",
+                "year": ""
+            }
+        ]
+    },
+    "openalex|{ecma-376}: office open xml file formats --- part 1: fundamentals and markup language reference": {
+        "ts": 1796378157,
+        "value": [
+            {
+                "abstractText": "",
+                "authors": [
+                    "Sheila M. Morrissey",
+                    "J.N. Meyer",
+                    "Sushil Bhattarai",
+                    "Gautham Kalwala",
+                    "Sachin Kurdikar",
+                    "Jie Ling",
+                    "Matthew Stoeffler",
+                    "Umadevi Thanneeru"
+                ],
+                "doi": "10.4242/balisagevol9.morrissey01",
+                "pdfUrl": "",
+                "source": "openalex",
+                "sourceId": "W2419403900",
+                "title": "Beyond Well-Formed and Valid: QA for XML Configuration Files",
+                "type": "article",
+                "url": "https://doi.org/10.4242/balisagevol9.morrissey01",
+                "venue": "Balisage series on markup technologies",
+                "year": "2012"
+            },
+            {
+                "abstractText": "",
+                "authors": [
+                    "Penghui Li"
+                ],
+                "doi": "10.48550/arxiv.2611.05806",
+                "pdfUrl": "",
+                "source": "openalex",
+                "sourceId": "W7225324282",
+                "title": "When File Ingestion Misleads Language Models: Measuring and Mitigating Divergences in Office Documents",
+                "type": "article",
+                "url": "https://doi.org/10.48550/arxiv.2611.05806",
+                "venue": "arXiv",
+                "year": "2026"
+            },
+            {
+                "abstractText": "",
+                "authors": [
+                    "Stephen L. Abrams"
+                ],
+                "doi": "",
+                "pdfUrl": "",
+                "source": "openalex",
+                "sourceId": "W1140695677",
+                "title": "DCC Digital Curation Manual Instalment on File Formats",
+                "type": "article",
+                "url": "https://openalex.org/W1140695677",
+                "venue": "ERA",
+                "year": "2007"
+            }
+        ]
+    }
+}
