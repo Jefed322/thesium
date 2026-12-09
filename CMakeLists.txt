@@ -250,6 +250,13 @@ qt_add_executable(PaperStudio WIN32
 )
 # 展示名为 Thesium；CMake target 名保留以兼容构建脚本与 CI
 set_target_properties(PaperStudio PROPERTIES OUTPUT_NAME Thesium)
+if(APPLE)
+  # macOS 打包脚本依赖 .app bundle；仅 Windows 的 WIN32 属性不会生成它。
+  set_target_properties(PaperStudio PROPERTIES
+      MACOSX_BUNDLE TRUE
+      MACOSX_BUNDLE_GUI_IDENTIFIER "com.thesium.editor"
+      MACOSX_BUNDLE_BUNDLE_NAME "Thesium")
+endif()
 target_include_directories(PaperStudio PRIVATE src src/shell)
 target_link_libraries(PaperStudio PRIVATE paper_core paper_editor paper_compile paper_preview paper_bib paper_ui paper_shell paper_persist paper_sync paper_update paper_task paper_render
     Qt6::Widgets Qt6::Pdf Qt6::Network Qt6::Sql Qt6::Concurrent Qt6::PrintSupport)

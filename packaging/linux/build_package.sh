@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# PaperStudio v5.0 Linux 打包脚本
+# Thesium v5.0 Linux 打包脚本
 # 用法：bash packaging/linux/build_package.sh <version> [build_dir]
-# 产物：packaging/linux/PaperStudio-<version>-linux.tar.gz
+# 产物：packaging/linux/Thesium-<version>-linux.tar.gz
 
 set -euo pipefail
 
-VERSION="${1:-5.0.0}"
+VERSION="${1:-6.1.5}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BUILD_DIR="${2:-$ROOT/build}"
 OUT_DIR="$ROOT/packaging/linux"
-STAGE="$OUT_DIR/stage/PaperStudio"
-TAR="$OUT_DIR/PaperStudio-${VERSION}-linux.tar.gz"
+STAGE="$OUT_DIR/stage/Thesium"
+TAR="$OUT_DIR/Thesium-${VERSION}-linux.tar.gz"
 
-EXE="$BUILD_DIR/PaperStudio"
+EXE="$BUILD_DIR/Thesium"
 if [ ! -f "$EXE" ]; then
   echo "找不到可执行文件: $EXE（先运行 cmake --build build）" >&2
   exit 1
@@ -20,7 +20,7 @@ fi
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin"
-cp "$EXE" "$STAGE/bin/PaperStudio"
+cp "$EXE" "$STAGE/bin/Thesium"
 
 # v4.1 联调工具
 if [ -f "$BUILD_DIR/paperstudio_verify" ]; then
@@ -28,12 +28,12 @@ if [ -f "$BUILD_DIR/paperstudio_verify" ]; then
 fi
 
 # 启动脚本
-cat > "$STAGE/PaperStudio.sh" <<'EOF'
+cat > "$STAGE/Thesium.sh" <<'EOF'
 #!/usr/bin/env bash
 cd "$(dirname "$0")"
-exec ./bin/PaperStudio "$@"
+exec ./bin/Thesium "$@"
 EOF
-chmod +x "$STAGE/PaperStudio.sh"
+chmod +x "$STAGE/Thesium.sh"
 
 # Tectonic
 if [ -f "$ROOT/tools/tectonic/bin/tectonic" ]; then
