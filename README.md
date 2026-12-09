@@ -8,6 +8,14 @@
 
 Windows 优先、Qt 6 C++ 纯原生的论文写作工具。核心特性为**内置参考文献插入**、**TeXstudio 式源码 IDE 与 Word 式可视化界面两套完全独立的编辑体系**（底层共享同一 LaTeX 源码真相与无损双向映射），以及 **Pandoc .tex ↔ .docx 文件互转**（随包携带，复杂格式有损）。项目即普通文件夹，`.tex` / `.bib` 均为真实文件，不锁定用户数据。
 
+## 下载
+
+[![Latest release](https://img.shields.io/github/v/release/Jefed322/thesium?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=1D4ED8)](https://github.com/Jefed322/thesium/releases/latest)
+
+**[→ 下载最新便携版（Releases）](https://github.com/Jefed322/thesium/releases/latest)**
+
+免安装绿色包：解压后双击 `Thesium.exe`，无需预装 Qt 或 TeX。已装 TeX Live / MiKTeX 的机器，在「设置 → 编译与引擎」选「外部 XeLaTeX」并点「检测本机…」，即可跳过内置 Tectonic 的首次宏包下载（约 2.8 GB）。未签名包，首次运行 SmartScreen 可能提示「更多信息 → 仍要运行」。
+
 ## 当前状态
 
 | 阶段 | 状态 | 说明 |
@@ -131,9 +139,11 @@ S3 原型依赖 `requests`、`pypinyin`（`pip install requests pypinyin`）；C
 
 ## Windows 安装包
 
+普通用户直接下载 [Releases](https://github.com/Jefed322/thesium/releases/latest) 里的 `Thesium-<版本>-portable.zip` 即可。自行构建打包：
+
 ```powershell
-powershell -ExecutionPolicy Bypass -File packaging\windows\build_package.ps1 -Version 4.1.0
-# 解压 PaperStudio-4.1.0-portable.zip 后：
+powershell -ExecutionPolicy Bypass -File packaging\windows\build_package.ps1 -Version 6.1.5
+# 解压 Thesium-6.1.5-portable.zip 后（可选，注册文件关联与卸载项）：
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
