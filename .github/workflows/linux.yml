@@ -17,7 +17,7 @@ jobs:
   build-test-package:
     runs-on: ubuntu-24.04
     env:
-      APP_VERSION: 5.7.0
+      APP_VERSION: 6.1.5
       QT_VERSION: 6.8.3
     steps:
       - name: Checkout
@@ -38,7 +38,7 @@ jobs:
           version: ${{ env.QT_VERSION }}
           host: linux
           target: desktop
-          arch: gcc_64
+          arch: linux_gcc_64
           modules: qtpdf qtwebsockets
           cache: true
           set-env: true
@@ -74,6 +74,6 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: PaperStudio-${{ env.APP_VERSION }}-linux
-          path: packaging/linux/PaperStudio-${{ env.APP_VERSION }}-linux.tar.gz
+          name: Thesium-${{ env.APP_VERSION }}-linux
+          path: packaging/linux/Thesium-${{ env.APP_VERSION }}-linux.tar.gz
           if-no-files-found: error

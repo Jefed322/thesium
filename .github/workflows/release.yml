@@ -115,7 +115,7 @@ jobs:
             '-Version', $env:APP_VERSION,
             '-GenerateUpdateManifest',
             '-DownloadUrl',
-              "https://github.com/${{ github.repository }}/releases/download/v$env:APP_VERSION/PaperStudio-$env:APP_VERSION-portable.zip",
+              "https://github.com/${{ github.repository }}/releases/download/v$env:APP_VERSION/Thesium-$env:APP_VERSION-portable.zip",
             '-UpdateManifestPath', "packaging\windows\update-manifest.json",
             '-ReleaseNotes', "Release $env:APP_VERSION"
           )
@@ -136,19 +136,19 @@ jobs:
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File packaging\windows\sign.ps1 `
-            -TargetDir "packaging\windows\stage\PaperStudio" -VerifyOnly
+            -TargetDir "packaging\windows\stage\Thesium" -VerifyOnly
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.APP_VERSION }}
-          name: PaperStudio v${{ env.APP_VERSION }}
+          name: Thesium v${{ env.APP_VERSION }}
           body: |
             Automated release from CI.
             Signed: ${{ env.SIGNED }}
             Full test suite passed (ctest).
           files: |
-            packaging/windows/PaperStudio-${{ env.APP_VERSION }}-portable.zip
+            packaging/windows/Thesium-${{ env.APP_VERSION }}-portable.zip
             packaging/windows/update-manifest.json
             packaging/windows/signed-files.json
           fail_on_unmatched_files: false

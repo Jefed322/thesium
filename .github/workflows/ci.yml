@@ -17,7 +17,7 @@ jobs:
   build-test-package:
     runs-on: windows-2022
     env:
-      APP_VERSION: 5.7.0
+      APP_VERSION: 6.1.5
       # CI 用 MSVC + Qt 的 MSVC 构建；本机开发仍可用 MinGW（见 README）。
       QT_VERSION: 6.8.3
       QT_ARCH: win64_msvc2022_64
@@ -88,7 +88,7 @@ jobs:
             -QtBin "$env:QT_ROOT_DIR\bin" `
             -Version $env:APP_VERSION `
             -GenerateUpdateManifest `
-            -DownloadUrl "https://github.com/${{ github.repository }}/releases/download/v$env:APP_VERSION/PaperStudio-$env:APP_VERSION-portable.zip" `
+            -DownloadUrl "https://github.com/${{ github.repository }}/releases/download/v$env:APP_VERSION/Thesium-$env:APP_VERSION-portable.zip" `
             -UpdateManifestPath "packaging\windows\update-manifest.json" `
             -ReleaseNotes "CI build of $env:APP_VERSION"
 
@@ -103,8 +103,8 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: PaperStudio-${{ env.APP_VERSION }}-windows
+          name: Thesium-${{ env.APP_VERSION }}-windows
           path: |
-            packaging/windows/PaperStudio-${{ env.APP_VERSION }}-portable.zip
+            packaging/windows/Thesium-${{ env.APP_VERSION }}-portable.zip
             packaging/windows/update-manifest.json
           if-no-files-found: error
