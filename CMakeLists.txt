@@ -642,4 +642,8 @@ if(BUILD_TESTING)
 endif()
 
 # ---------------- 安装 ----------------
-install(TARGETS PaperStudio RUNTIME DESTINATION bin)
+if(APPLE)
+    install(TARGETS PaperStudio RUNTIME DESTINATION bin BUNDLE DESTINATION .)
+else()
+    install(TARGETS PaperStudio RUNTIME DESTINATION bin)
+endif()
