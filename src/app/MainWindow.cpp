@@ -2734,6 +2734,15 @@ void MainWindow::showWelcomePage() {
     m_welcomePage->setRecentFiles(m_sessions.loadState().recents);
     refreshWelcomeEngineStatus();
 
+    // 开始页不需要文献/PDF 侧栏与任务台：首次启动时它们既空又占掉近半屏。
+    // 只记录第一次进入时的状态，离开开始页再恢复。
+    if (centralWidget() != m_welcomePage) {
+        m_sideDockBeforeWelcome = m_sideDock && m_sideDock->isVisible();
+        m_taskDockBeforeWelcome = m_taskDock && m_taskDock->isVisible();
+    }
+    if (m_sideDock) m_sideDock->hide();
+    if (m_taskDock) m_taskDock->hide();
+
     // 直接 setCentralWidget 会销毁旧中央控件；必须先 take 出来再隐藏，
     // 两套 Shell 的所有权仍在 ModeHost，切回时可直接复用。
     QWidget* old = takeCentralWidget();
@@ -2753,8 +2762,11 @@ void MainWindow::hideWelcomePage() {
     takeCentralWidget();
     m_welcomePage->setParent(this);
     m_welcomePage->hide();
+    if (m_sideDock) m_sideDock->setVisible(m_sideDockBeforeWelcome);
+    if (m_taskDock) m_taskDock->setVisible(m_taskDockBeforeWelcome);
     if (m_modeHost) m_modeHost->switchTo(m_lastMode);
     syncModeActions();
+    syncSidePanelActions();
 }
 
 void MainWindow::refreshWelcomeEngineStatus() {

@@ -358,6 +358,8 @@ private:
     paper::LatexModeShell* m_latexShell = nullptr;
     paper::WordModeShell* m_wordShell = nullptr;
     paper::WelcomePage* m_welcomePage = nullptr;  // 6.1.4 首启引导页
+    bool m_sideDockBeforeWelcome = true;           // 开始页期间临时收起侧栏
+    bool m_taskDockBeforeWelcome = false;
     QString m_lastStatusText;
 
     QString m_currentFile;
