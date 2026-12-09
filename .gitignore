@@ -40,3 +40,6 @@ desktop.ini
 /tools/tectonic/*.zip
 /tools/tectonic/msvc/
 /tools/pandoc/windows/pandoc.exe
+
+# 在线检索缓存与构建产物（模板目录下）
+/paper-template/.paperstudio/search-cache.json
