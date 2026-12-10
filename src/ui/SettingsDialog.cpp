@@ -87,6 +87,16 @@ QWidget* SettingsDialog::createGeneralTab(const AppConfig& config) {
     auto* page = new QWidget(this);
     auto* form = new QFormLayout(page);
 
+    m_themeMode = new QComboBox(page);
+    m_themeMode->setObjectName(QStringLiteral("settingsThemeMode"));
+    m_themeMode->addItem(QStringLiteral("浅色"), 0);
+    m_themeMode->addItem(QStringLiteral("暗色"), 1);
+    m_themeMode->addItem(QStringLiteral("跟随系统"), 2);
+    m_themeMode->setCurrentIndex(m_themeMode->findData(config.themeMode));
+    form->addRow(QStringLiteral("界面主题"), m_themeMode);
+    form->addRow(new QLabel(
+        QStringLiteral("切换后立即生效；「跟随系统」在启动时读取系统偏好"), page));
+
     m_tectonicEdit = lineEdit(page, config.tectonicPath,
                               QStringLiteral("留空则自动探测或使用 PATH"));
     auto* tectonicRow = new QHBoxLayout;
@@ -639,6 +649,7 @@ AppConfig SettingsDialog::config() const {
     result.updateCheckHours = m_updateCheckHours->value();
 
     result.editorFont = m_editorFont->text().trimmed();
+    result.themeMode = m_themeMode->currentData().toInt();
     result.colorScheme = m_colorScheme->currentData().toString();
     result.spellLanguage = m_spellLanguage->currentData().toString();
     result.autoRestoreBuffer = m_autoRestore->isChecked();
@@ -747,6 +758,7 @@ void SettingsDialog::restoreDefaults() {
     m_updateCheckHours->setValue(defaults.updateCheckHours);
 
     m_editorFont->setText(defaults.editorFont);
+    m_themeMode->setCurrentIndex(m_themeMode->findData(defaults.themeMode));
     m_colorScheme->setCurrentIndex(m_colorScheme->findData(defaults.colorScheme));
     m_spellLanguage->setCurrentIndex(m_spellLanguage->findData(defaults.spellLanguage));
     m_autoRestore->setChecked(defaults.autoRestoreBuffer);

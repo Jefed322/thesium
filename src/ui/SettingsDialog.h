@@ -50,6 +50,7 @@ private:
     QTabWidget* m_tabs = nullptr;
 
     // 常规
+    QComboBox* m_themeMode = nullptr;
     QLineEdit* m_tectonicEdit = nullptr;
     QLineEdit* m_pandocEdit = nullptr;
     QLineEdit* m_libraryEdit = nullptr;

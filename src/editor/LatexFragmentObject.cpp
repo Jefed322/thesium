@@ -324,10 +324,10 @@ void LatexFragmentObject::drawObject(QPainter* painter, const QRectF& rect,
     // 语义芯片：opaque 浅黄（不可直接编辑的源码片段），引用/占位浅蓝。
     // 引用与已知文本命令以接近 PDF 的纯文本呈现，不再套黄色源码芯片。
     QColor bg = (kind == QStringLiteral("opaque"))
-                    ? QColor(theme::color::OpaqueBg) : QColor(theme::color::AccentSoft);
+                    ? QColor(theme::tokenColor("opaqueBg")) : QColor(theme::tokenColor("accentSoft"));
     QColor fg = (kind == QStringLiteral("opaque"))
-                    ? QColor(theme::color::OpaqueFg) : QColor(theme::color::Cite);
-    if (plainText) fg = QColor(theme::color::TextPrimary);
+                    ? QColor(theme::tokenColor("opaqueFg")) : QColor(theme::tokenColor("accentText"));
+    if (plainText) fg = QColor(theme::tokenColor("textPrimary"));
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);

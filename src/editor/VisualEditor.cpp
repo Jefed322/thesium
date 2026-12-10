@@ -205,19 +205,19 @@ void VisualEditor::renderProjection(int projPosHint) {
     QFont baseFont = document()->defaultFont();
     auto textFormat = [&](NodeType type, const QString& id, int projPos = -1) -> QTextCharFormat {
         QTextCharFormat f;
-        f.setForeground(QColor(theme::color::TextPrimary));
+        f.setForeground(QColor(theme::tokenColor("textPrimary")));
         const AstNode* node = m_model->sourceMap().nodeById(id);
         switch (type) {
         case NodeType::Heading: {
             const int lvl = headingLevel(type, node);
             f.setFontWeight(QFont::Bold);
             f.setFontPointSize(baseFont.pointSizeF() + 6 - qMin(5, lvl));
-            f.setForeground(QColor(QStringLiteral("#0F172A")));
+            f.setForeground(QColor(theme::tokenColor("textStrong")));
             break;
         }
         case NodeType::Emphasis:
             f.setFontWeight(QFont::DemiBold);
-            f.setForeground(QColor(theme::color::Cite));
+            f.setForeground(QColor(theme::tokenColor("accentText")));
             if (node &&
                 node->meta.value(QStringLiteral("cmd")).toString() == QStringLiteral("underline")) {
                 f.setFontUnderline(true);
@@ -226,12 +226,12 @@ void VisualEditor::renderProjection(int projPosHint) {
         case NodeType::MathInline:
         case NodeType::MathDisplay:
             f.setFontFamilies(theme::MonoFonts);
-            f.setBackground(QColor(theme::color::MathSoft));
-            f.setForeground(QColor(theme::color::Math));
+            f.setBackground(QColor(theme::tokenColor("mathSoft")));
+            f.setForeground(QColor(theme::tokenColor("mathText")));
             break;
         case NodeType::Caption:
             f.setFontItalic(true);
-            f.setForeground(QColor(theme::color::TextSecondary));
+            f.setForeground(QColor(theme::tokenColor("textSecondary")));
             break;
         case NodeType::Text:
             break;

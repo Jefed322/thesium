@@ -1,12 +1,9 @@
-// 命令向导真实组件截图工具：离屏渲染四个页签与符号面板，输出 PNG。非产品依赖。
+// 命令向导真实组件截图工具：离屏渲染四个页签与符号面板，输出亮/暗双主题 PNG。非产品依赖。
 #include <QApplication>
 #include <QDir>
 #include <QFile>
-#include <QLabel>
 #include <QListWidget>
-#include <QListWidgetItem>
 #include <QPlainTextEdit>
-#include <QPushButton>
 #include <QTabWidget>
 #include <QTextStream>
 
@@ -21,19 +18,7 @@ static void save(QWidget* w, const QString& path) {
     pm.save(path, "PNG");
 }
 
-int main(int argc, char** argv) {
-    qputenv("QT_QPA_PLATFORM", "offscreen");
-    QApplication app(argc, argv);
-    theme::apply(&app);
-    const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1])
-                                 : QDir::currentPath();
-    QDir().mkpath(out);
-
-    CommandWizardDialog dlg;
-    dlg.resize(1080, 760);
-    auto* tabs = dlg.findChild<QTabWidget*>(QStringLiteral("wizardTabs"));
-
-    // 注入真实数据快照，验证数据驱动预览（表格 / 引用）
+static void seedData(CommandWizardDialog& dlg, QApplication& app) {
     auto* paste = dlg.findChild<QPlainTextEdit*>(QStringLiteral("wizardPaste"));
     if (paste) {
         paste->setPlainText(QStringLiteral(
@@ -52,25 +37,46 @@ int main(int argc, char** argv) {
         citeList->item(1)->setCheckState(Qt::Checked);
     }
     app.processEvents();
+}
 
+int main(int argc, char** argv) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+    const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1])
+                                 : QDir::currentPath();
+    QDir().mkpath(out);
+
+    struct ThemeCase { theme::Mode mode; const char* tag; };
+    const ThemeCase cases[] = {
+        {theme::Mode::Light, "light"},
+        {theme::Mode::Dark,  "dark"},
+    };
     const char* names[] = {"table", "image", "formula", "cite"};
-    for (int i = 0; i < 4; ++i) {
-        tabs->setCurrentIndex(i);
-        dlg.show();
-        app.processEvents();
-        save(&dlg, out + QStringLiteral("/wizard-%1-light.png").arg(QString::fromLatin1(names[i])));
-    }
 
-    SymbolPanel symbols;
-    symbols.resize(560, 560);
-    symbols.show();
-    app.processEvents();
-    save(&symbols, out + QStringLiteral("/wizard-symbols.png"));
+    for (const auto& tc : cases) {
+        theme::apply(&app, tc.mode);
+        CommandWizardDialog dlg;
+        dlg.resize(1080, 760);
+        auto* tabs = dlg.findChild<QTabWidget*>(QStringLiteral("wizardTabs"));
+        seedData(dlg, app);
+        for (int i = 0; i < 4; ++i) {
+            tabs->setCurrentIndex(i);
+            dlg.show();
+            app.processEvents();
+            save(&dlg, out + QStringLiteral("/wizard-%1-%2.png")
+                            .arg(QString::fromLatin1(names[i]), QString::fromLatin1(tc.tag)));
+        }
+        SymbolPanel symbols;
+        symbols.resize(560, 560);
+        symbols.show();
+        app.processEvents();
+        save(&symbols, out + QStringLiteral("/wizard-symbols-%1.png").arg(QString::fromLatin1(tc.tag)));
+    }
 
     QFile log(out + QStringLiteral("/wizard_capture.log"));
     if (log.open(QIODevice::WriteOnly | QIODevice::Text)) {
         QTextStream ts(&log);
-        ts << "captured 4 wizard tabs + symbol panel\n";
+        ts << "captured 4 wizard tabs + symbol panel x 2 themes\n";
     }
     return 0;
 }

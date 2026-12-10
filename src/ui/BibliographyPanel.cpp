@@ -1,4 +1,5 @@
 #include "BibliographyPanel.h"
+#include "ui/Theme.h"
 
 #include "CitationFormatter.h"
 #include "CitationKeyGenerator.h"
@@ -192,8 +193,8 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
     m_detailView = new QTextBrowser(split);
     m_detailView->setObjectName(QStringLiteral("bibDetailView"));
     m_detailView->setOpenExternalLinks(true);
-    m_detailView->setStyleSheet(QStringLiteral(
-        "QTextBrowser{background:#FFFFFF;border:1px solid #E2E8F0;border-radius:6px;padding:6px;}"));
+    m_detailView->setStyleSheet(theme::recolor(QStringLiteral(
+        "QTextBrowser{background:#FFFFFF;border:1px solid #E2E8F0;border-radius:6px;padding:6px;}")));
     split->addWidget(m_resultList);
     split->addWidget(m_detailView);
     split->setStretchFactor(0, 4);
@@ -231,9 +232,9 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
     m_formatPreview->setObjectName(QStringLiteral("citationFormatPreview"));
     m_formatPreview->setWordWrap(true);
     m_formatPreview->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_formatPreview->setStyleSheet(QStringLiteral(
+    m_formatPreview->setStyleSheet(theme::recolor(QStringLiteral(
         "QLabel { color:#475569; background:#F8FAFC; border:1px solid #E2E8F0; "
-        "border-radius:6px; padding:6px; }"));
+        "border-radius:6px; padding:6px; }")));
     root->addWidget(m_formatPreview);
 
     m_insertButton = new QPushButton(QStringLiteral("插入引用"), this);

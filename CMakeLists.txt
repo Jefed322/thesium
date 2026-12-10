@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(PaperStudio VERSION 6.1.5 LANGUAGES CXX)
+project(PaperStudio VERSION 6.1.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -78,7 +78,7 @@ set(EDITOR_SOURCES
 )
 add_library(paper_editor STATIC ${EDITOR_SOURCES})
 target_include_directories(paper_editor PUBLIC src/editor src)
-target_link_libraries(paper_editor PUBLIC paper_core Qt6::Widgets)
+target_link_libraries(paper_editor PUBLIC paper_core paper_theme Qt6::Widgets)
 
 # ---------------- 编译与预览库（S2） ----------------
 set(COMPILE_SOURCES
@@ -152,10 +152,14 @@ add_library(paper_render STATIC
 target_include_directories(paper_render PUBLIC src/render)
 target_link_libraries(paper_render PUBLIC Qt6::Core)
 
+# ---------------- 主题系统（v6.1.6 亮/暗双主题） ----------------
+add_library(paper_theme STATIC src/ui/Theme.cpp)
+target_include_directories(paper_theme PUBLIC src/ui src)
+target_link_libraries(paper_theme PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets)
+
 # ---------------- UI 面板（MVP） ----------------
 set(UI_SOURCES
     src/ui/AppSettings.cpp
-    src/ui/Theme.cpp
     src/ui/BibliographyPanel.cpp
     src/ui/BibToolsDialog.cpp
     src/ui/CitationCard.cpp
@@ -190,7 +194,7 @@ set(UI_SOURCES
 )
 add_library(paper_ui STATIC ${UI_SOURCES})
 target_include_directories(paper_ui PUBLIC src/ui src/task)
-target_link_libraries(paper_ui PUBLIC paper_core paper_bib paper_task paper_persist paper_editor Qt6::Widgets Qt6::Concurrent)
+target_link_libraries(paper_ui PUBLIC paper_core paper_theme paper_bib paper_task paper_persist paper_editor Qt6::Widgets Qt6::Concurrent)
 
 # ---------------- Pandoc 文件互转（v5.3） ----------------
 add_library(paper_convert STATIC
@@ -553,6 +557,14 @@ if(BUILD_TESTING)
     target_link_libraries(test_command_wizard_gui PRIVATE paper_core paper_ui
         Qt6::Test Qt6::Widgets)
     add_test(NAME command_wizard_gui COMMAND test_command_wizard_gui)
+
+    qt_add_executable(test_theme_modes tests/unit/test_theme_modes.cpp resources/resources.qrc)
+    set_target_properties(test_theme_modes PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_include_directories(test_theme_modes PRIVATE src src/ui)
+    target_link_libraries(test_theme_modes PRIVATE paper_theme paper_ui
+        Qt6::Test Qt6::Widgets)
+    add_test(NAME theme_modes COMMAND test_theme_modes)
+    set_tests_properties(theme_modes PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(test_editor_macros tests/unit/test_editor_macros.cpp)
     target_include_directories(test_editor_macros PRIVATE src/editor)

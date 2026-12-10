@@ -17,7 +17,7 @@ jobs:
   build-test-package:
     runs-on: windows-2022
     env:
-      APP_VERSION: 6.1.5
+      APP_VERSION: 6.1.6
       # CI 用 MSVC + Qt 的 MSVC 构建；本机开发仍可用 MinGW（见 README）。
       QT_VERSION: 6.8.3
       QT_ARCH: win64_msvc2022_64

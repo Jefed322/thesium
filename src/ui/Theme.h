@@ -8,13 +8,30 @@ class QApplication;
 namespace paper {
 namespace theme {
 
-/** 在 QApplication 构造后调用一次：设置跨端字体栈、palette，并加载内嵌 QSS。 */
-void apply(QApplication* app);
+/** 界面主题模式；System 在启动时读取系统偏好，并监听 ThemeChange 事件。 */
+enum class Mode { Light = 0, Dark = 1, System = 2 };
 
-/** 返回内嵌主题样式表（供需要局部套用的组件使用）。 */
+/** 在 QApplication 构造后调用一次；mode 默认亮色，保持旧调用点兼容。 */
+void apply(QApplication* app, Mode mode = Mode::Light);
+
+/** 运行时切换主题（设置页保存后立即生效，无需重启）。 */
+void setMode(Mode mode);
+
+/** 当前用户选择 / 当前实际生效的色调。 */
+Mode mode();
+bool isDark();
+
+/** 返回指定模式的样式表；无参版本返回当前实际模式的样式表。 */
+QString stylesheet(Mode mode);
 QString stylesheet();
 
-/** Design tokens —— QSS 与自绘组件（行号区、芯片、高亮器）共用，避免色值漂移。 */
+/** 按语义 token 取当前主题色，供自绘组件与内联样式使用。 */
+QString tokenColor(const char* token);
+
+/** 将片段样式表里的亮色色值按当前主题重着色（供历史内联样式平滑适配）。 */
+QString recolor(const QString& css);
+
+/** Design tokens —— 亮色基准值，保留供兼容；新代码请用 tokenColor()。 */
 namespace color {
 inline const QString Canvas       = QStringLiteral("#FFFFFF");
 inline const QString Surface      = QStringLiteral("#F8FAFC");

@@ -1,4 +1,5 @@
 #include "TemplateStyleDialog.h"
+#include "ui/Theme.h"
 
 #include <QComboBox>
 #include <QDesktopServices>
@@ -127,7 +128,7 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     m_templateCategory->setMinimumWidth(150);
     m_templateCount = new QLabel(templateTab);
     m_templateCount->setObjectName(QStringLiteral("templateCount"));
-    m_templateCount->setStyleSheet(QStringLiteral("color:#64748B;"));
+    m_templateCount->setStyleSheet(theme::recolor(QStringLiteral("color:#64748B;")));
     filterRow->addWidget(m_templateSearch, 1);
     filterRow->addWidget(new QLabel(QStringLiteral("分类"), templateTab));
     filterRow->addWidget(m_templateCategory);
@@ -158,16 +159,16 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     m_templateList->setMinimumWidth(420);
     m_templateList->setMaximumWidth(455);
     m_templateList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_templateList->setStyleSheet(QStringLiteral(
+    m_templateList->setStyleSheet(theme::recolor(QStringLiteral(
         "QListWidget{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;padding:6px;}"
         "QListWidget::item{border-radius:8px;padding:4px;color:#0F172A;}"
-        "QListWidget::item:selected{background:#DBEAFE;color:#0F172A;}"));
+        "QListWidget::item:selected{background:#DBEAFE;color:#0F172A;}")));
     contentRow->addWidget(m_templateList, 0);
 
     auto* detail = new QFrame(templateTab);
     detail->setObjectName(QStringLiteral("templateDetailCard"));
-    detail->setStyleSheet(QStringLiteral(
-        "QFrame#templateDetailCard{background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;}"));
+    detail->setStyleSheet(theme::recolor(QStringLiteral(
+        "QFrame#templateDetailCard{background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;}")));
     auto* detailLayout = new QVBoxLayout(detail);
     detailLayout->setContentsMargins(18, 14, 18, 14);
     detailLayout->setSpacing(8);
@@ -176,25 +177,25 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     m_templateImage->setObjectName(QStringLiteral("templatePreviewImage"));
     m_templateImage->setAlignment(Qt::AlignCenter);
     m_templateImage->setMinimumHeight(285);
-    m_templateImage->setStyleSheet(QStringLiteral("background:#F8FAFC;border-radius:8px;"));
+    m_templateImage->setStyleSheet(theme::recolor(QStringLiteral("background:#F8FAFC;border-radius:8px;")));
     detailLayout->addWidget(m_templateImage);
 
     m_templateName = new QLabel(detail);
     m_templateName->setObjectName(QStringLiteral("templateDetailName"));
     m_templateName->setWordWrap(true);
-    m_templateName->setStyleSheet(QStringLiteral("font-size:18px;font-weight:700;color:#0F172A;"));
+    m_templateName->setStyleSheet(theme::recolor(QStringLiteral("font-size:18px;font-weight:700;color:#0F172A;")));
     detailLayout->addWidget(m_templateName);
 
     m_templateMeta = new QLabel(detail);
     m_templateMeta->setObjectName(QStringLiteral("templateDetailMeta"));
     m_templateMeta->setWordWrap(true);
-    m_templateMeta->setStyleSheet(QStringLiteral("color:#64748B;"));
+    m_templateMeta->setStyleSheet(theme::recolor(QStringLiteral("color:#64748B;")));
     detailLayout->addWidget(m_templateMeta);
 
     m_templateDescription = new QLabel(detail);
     m_templateDescription->setObjectName(QStringLiteral("templateDetailDescription"));
     m_templateDescription->setWordWrap(true);
-    m_templateDescription->setStyleSheet(QStringLiteral("color:#334155;line-height:1.45;"));
+    m_templateDescription->setStyleSheet(theme::recolor(QStringLiteral("color:#334155;line-height:1.45;")));
     detailLayout->addWidget(m_templateDescription);
 
     m_templateSource = new QLabel(detail);
@@ -202,7 +203,7 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     m_templateSource->setTextFormat(Qt::RichText);
     m_templateSource->setOpenExternalLinks(false);
     m_templateSource->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    m_templateSource->setStyleSheet(QStringLiteral("color:#2563EB;"));
+    m_templateSource->setStyleSheet(theme::recolor(QStringLiteral("color:#2563EB;")));
     detailLayout->addWidget(m_templateSource);
     connect(m_templateSource, &QLabel::linkActivated,
             this, [](const QString& link) { QDesktopServices::openUrl(QUrl(link)); });
@@ -214,7 +215,7 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     m_templatePreview->setObjectName(QStringLiteral("templateSourcePreview"));
     m_templatePreview->setMinimumHeight(120);
     m_templatePreview->setMaximumHeight(150);
-    m_templatePreview->setStyleSheet(QStringLiteral("font-family:Consolas,'Cascadia Mono',monospace;font-size:10px;"));
+    m_templatePreview->setStyleSheet(theme::recolor(QStringLiteral("font-family:Consolas,'Cascadia Mono',monospace;font-size:10px;")));
     sourceLayout->addWidget(m_templatePreview);
     detailLayout->addWidget(sourceBox, 1);
 
@@ -225,9 +226,9 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     m_newFromTemplate->setObjectName(QStringLiteral("newFromTemplate"));
     m_newFromTemplate->setToolTip(
         QStringLiteral("识别当前正文结构，按所选模板匹配替换并保留原有内容"));
-    m_newFromTemplate->setStyleSheet(QStringLiteral(
+    m_newFromTemplate->setStyleSheet(theme::recolor(QStringLiteral(
         "QPushButton{background:#2563EB;color:#FFFFFF;border:none;border-radius:6px;padding:8px 16px;font-weight:600;}"
-        "QPushButton:hover{background:#1D4ED8;}"));
+        "QPushButton:hover{background:#1D4ED8;}")));
     detailButtons->addStretch(1);
     detailButtons->addWidget(m_applyTemplate);
     detailButtons->addWidget(m_newFromTemplate);
@@ -242,7 +243,7 @@ TemplateStyleDialog::TemplateStyleDialog(convert::TemplateLibrary* templates,
     templateNote->setWordWrap(true);
     templateNote->setTextFormat(Qt::RichText);
     templateNote->setOpenExternalLinks(true);
-    templateNote->setStyleSheet(QStringLiteral("color:#64748B;font-size:11px;"));
+    templateNote->setStyleSheet(theme::recolor(QStringLiteral("color:#64748B;font-size:11px;")));
     templateRoot->addWidget(templateNote);
     tabs->addTab(templateTab, QStringLiteral("模板库"));
 

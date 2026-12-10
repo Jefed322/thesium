@@ -11,6 +11,7 @@
 #include "ui/CitationFixDialog.h"
 #include "ui/NodeEditDialog.h"
 #include "ui/SettingsDialog.h"
+#include "ui/Theme.h"
 #include "ui/VersionHistoryDialog.h"
 #include "ui/TemplateStyleDialog.h"
 #include "ui/CollaborationPanelDialog.h"
@@ -306,6 +307,8 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::applyConfig() {
+    // v6.1.6：主题即时生效，无需重启
+    paper::theme::setMode(static_cast<paper::theme::Mode>(m_config.themeMode));
     m_tectonicPath = m_config.tectonicPath.isEmpty() ? resolveTectonicPath()
                                                      : m_config.tectonicPath;
     m_compileTimeoutMs = qMax(30, m_config.compileTimeoutSec) * 1000;

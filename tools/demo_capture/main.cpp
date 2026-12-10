@@ -119,7 +119,11 @@ int main(int argc, char** argv) {
     QCoreApplication::setApplicationName(QStringLiteral("PaperStudio"));
 
     // 统一主题：字体栈 + palette + 内嵌 QSS（离屏下同样生效）
-    paper::theme::apply(&app);
+    // 第二个参数传 dark 可生成暗色演示素材
+    const bool dark = argc > 2 && QString::fromLocal8Bit(argv[2]).compare(
+                          QStringLiteral("dark"), Qt::CaseInsensitive) == 0;
+    paper::theme::apply(&app, dark ? paper::theme::Mode::Dark
+                                   : paper::theme::Mode::Light);
     // 离屏平台字形回退：预加载系统中文字体文件
     const QString fontDir = QStringLiteral("C:/Windows/Fonts");
     QFontDatabase::addApplicationFont(fontDir + "/msyh.ttc");

@@ -1,4 +1,5 @@
 #include "CollaborationPanelDialog.h"
+#include "ui/Theme.h"
 
 #include <QDateTime>
 #include <QDialogButtonBox>
@@ -130,8 +131,8 @@ QString CollaborationPanelDialog::formatTime(qint64 ms) {
 
 void CollaborationPanelDialog::setStatus(const QString& text, bool error) {
     m_statusLabel->setText(text);
-    m_statusLabel->setStyleSheet(error ? QStringLiteral("color:#b91c1c;")
-                                       : QStringLiteral("color:#475569;"));
+    m_statusLabel->setStyleSheet(theme::recolor(error ? QStringLiteral("color:#b91c1c;")
+                                       : QStringLiteral("color:#475569;")));
 }
 
 void CollaborationPanelDialog::refreshPresence() {

@@ -41,7 +41,7 @@ void LatexHighlighter::highlightBlock(const QString& text) {
         QTextCharFormat semantic;
         switch (range.type) {
         case NodeType::Heading:
-            semantic.setForeground(QColor(theme::color::Accent));
+            semantic.setForeground(QColor(theme::tokenColor("accent")));
             semantic.setFontWeight(QFont::Bold);
             break;
         case NodeType::Emphasis:
@@ -49,22 +49,22 @@ void LatexHighlighter::highlightBlock(const QString& text) {
             break;
         case NodeType::MathInline:
         case NodeType::MathDisplay:
-            semantic.setForeground(QColor(QStringLiteral("#0F766E")));
+            semantic.setForeground(QColor(theme::tokenColor("mathTeal")));
             break;
         case NodeType::Cite:
         case NodeType::Ref:
         case NodeType::Label:
-            semantic.setForeground(QColor(theme::color::Cite));
+            semantic.setForeground(QColor(theme::tokenColor("accentText")));
             semantic.setFontWeight(QFont::Bold);
             break;
         case NodeType::Comment:
-            semantic.setForeground(QColor(theme::color::TextMuted));
+            semantic.setForeground(QColor(theme::tokenColor("textMuted")));
             semantic.setFontItalic(true);
             break;
         case NodeType::Table:
         case NodeType::Image:
         case NodeType::Verbatim:
-            semantic.setBackground(QColor(theme::color::Surface2));
+            semantic.setBackground(QColor(theme::tokenColor("surface2")));
             break;
         default:
             continue;
@@ -75,14 +75,14 @@ void LatexHighlighter::highlightBlock(const QString& text) {
     // 正则骨架兜底：命令、注释、数学、引用。
     // 语义色统一取 Design Token，与可视化视图、芯片保持一致
     QTextCharFormat cmd;
-    cmd.setForeground(QColor(theme::color::Math));
+    cmd.setForeground(QColor(theme::tokenColor("mathText")));
     QTextCharFormat comment;
-    comment.setForeground(QColor(theme::color::TextMuted));
+    comment.setForeground(QColor(theme::tokenColor("textMuted")));
     comment.setFontItalic(true);
     QTextCharFormat math;
-    math.setForeground(QColor(QStringLiteral("#0F766E")));
+    math.setForeground(QColor(theme::tokenColor("mathTeal")));
     QTextCharFormat cite;
-    cite.setForeground(QColor(theme::color::Cite));
+    cite.setForeground(QColor(theme::tokenColor("accentText")));
     cite.setFontWeight(QFont::Bold);
 
     // 注释（% 到行尾，排除 \%）
@@ -213,8 +213,8 @@ void SourceEditor::resizeEvent(QResizeEvent* e) {
 
 void SourceEditor::paintLineNumbers(QPaintEvent* event) {
     QPainter painter(m_lineNumberArea);
-    painter.fillRect(event->rect(), QColor(theme::color::Surface2));
-    painter.setPen(QColor(theme::color::TextMuted));
+    painter.fillRect(event->rect(), QColor(theme::tokenColor("surface2")));
+    painter.setPen(QColor(theme::tokenColor("textMuted")));
 
     QTextBlock block = firstVisibleBlock();
     int line = block.blockNumber() + 1;
@@ -227,10 +227,10 @@ void SourceEditor::paintLineNumbers(QPaintEvent* event) {
             if (m_errorLines.contains(line)) {
                 painter.fillRect(0, top, m_lineNumberArea->width(),
                                  static_cast<int>(blockBoundingRect(block).height()),
-                                 QColor(theme::color::DangerSoft));
-                painter.setPen(QColor(theme::color::Danger));
+                                 QColor(theme::tokenColor("dangerSoft")));
+                painter.setPen(QColor(theme::tokenColor("dangerText")));
             } else {
-                painter.setPen(QColor(theme::color::TextMuted));
+                painter.setPen(QColor(theme::tokenColor("textMuted")));
             }
             painter.drawText(0, top, m_lineNumberArea->width() - 4,
                              static_cast<int>(blockBoundingRect(block).height()),

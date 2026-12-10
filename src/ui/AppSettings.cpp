@@ -76,6 +76,7 @@ AppConfig AppConfig::defaults() {
     config.encoding = QStringLiteral("UTF-8");
     config.editorFont.clear();
     config.colorScheme = QStringLiteral("modern");
+    config.themeMode = 0;
     config.spellLanguage = QStringLiteral("zh_CN");
     config.autoRestoreBuffer = true;
     config.enableCompletion = true;
@@ -223,6 +224,8 @@ AppConfig AppConfig::loadFrom(QSettings& settings) {
                                        config.editorFont).toString();
     config.colorScheme = settings.value(QStringLiteral("ui/colorScheme"),
                                         config.colorScheme).toString();
+    config.themeMode = qBound(0, settings.value(QStringLiteral("ui/themeMode"),
+                                                config.themeMode).toInt(), 2);
     config.spellLanguage = settings.value(QStringLiteral("editor/spellLanguage"),
                                           config.spellLanguage).toString();
     config.autoRestoreBuffer = settings.value(QStringLiteral("editor/autoRestoreBuffer"),
@@ -315,6 +318,7 @@ void AppConfig::saveTo(QSettings& settings) const {
     settings.setValue(QStringLiteral("engine/encoding"), encoding);
     settings.setValue(QStringLiteral("editor/font"), editorFont);
     settings.setValue(QStringLiteral("ui/colorScheme"), colorScheme);
+    settings.setValue(QStringLiteral("ui/themeMode"), themeMode);
     settings.setValue(QStringLiteral("editor/spellLanguage"), spellLanguage);
     settings.setValue(QStringLiteral("editor/autoRestoreBuffer"), autoRestoreBuffer);
     settings.setValue(QStringLiteral("editor/completion"), enableCompletion);

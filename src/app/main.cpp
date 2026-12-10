@@ -5,6 +5,7 @@
 #include <QStringList>
 
 #include "AppPaths.h"
+#include "AppSettings.h"
 #include "MainWindow.h"
 #include "ui/Theme.h"
 
@@ -30,7 +31,6 @@ QString initialFileFromArguments() {
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
-    paper::theme::apply(&app);
 
     // 品牌名与配置目录统一为 Thesium，路径不再出现旧品牌 PaperStudio。
     QCoreApplication::setOrganizationName(QStringLiteral("Thesium"));
@@ -41,6 +41,10 @@ int main(int argc, char* argv[]) {
     // 必须在任何 QSettings 构造之前：把默认配置文件固定到 %APPDATA%\Thesium\Thesium.ini。
     paper::apppaths::applyDefaultSettingsPath();
     paper::apppaths::migrateLegacy();
+    // v6.1.6：主题必须在主窗口构造前应用；提前读取持久化配置（默认浅色）。
+    const int savedTheme = paper::AppConfig::load().themeMode;
+    paper::theme::apply(&app,
+                        static_cast<paper::theme::Mode>(qBound(0, savedTheme, 2)));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/paperstudio-64.png")));
 
     // 6.1.2（P1-7）：文档在构造期加载，show() 时窗口几何已确定，

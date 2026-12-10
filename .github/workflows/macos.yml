@@ -17,7 +17,7 @@ jobs:
   build-test-package:
     runs-on: macos-15-intel
     env:
-      APP_VERSION: 6.1.5
+      APP_VERSION: 6.1.6
       QT_VERSION: 6.8.3
     steps:
       - name: Checkout

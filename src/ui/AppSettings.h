@@ -95,6 +95,8 @@ struct AppConfig {
     QString encoding = QStringLiteral("UTF-8");
     QString editorFont;
     QString colorScheme = QStringLiteral("modern");
+    // ---- v6.1.6 界面主题：0 亮色 / 1 暗色 / 2 跟随系统 ----
+    int themeMode = 0;
     QString spellLanguage = QStringLiteral("zh_CN");
     bool autoRestoreBuffer = true;
     bool enableCompletion = true;

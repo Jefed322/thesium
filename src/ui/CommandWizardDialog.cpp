@@ -790,8 +790,8 @@ void CommandWizardDialog::setStatus(const QString& message, bool error) {
     if (!m_status) return;
     m_status->setText(message);
     m_status->setStyleSheet(error
-        ? QStringLiteral("color:%1;").arg(theme::color::Danger)
-        : QStringLiteral("color:%1;").arg(theme::color::TextSecondary));
+        ? QStringLiteral("color:%1;").arg(theme::tokenColor("dangerText"))
+        : QStringLiteral("color:%1;").arg(theme::tokenColor("textMuted")));
 }
 
 } // namespace paper
