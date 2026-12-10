@@ -6,6 +6,7 @@
 #include "editor/SourceEditor.h"
 #include "editor/VisualEditor.h"
 #include "ui/BibliographyPanel.h"
+#include "ui/BibToolsDialog.h"
 #include "ui/CitationCard.h"
 #include "ui/CitationFixDialog.h"
 #include "ui/NodeEditDialog.h"
@@ -197,6 +198,25 @@ MainWindow::MainWindow(const QString& initialFile, QWidget* parent)
     connect(m_bibPanel, &paper::BibliographyPanel::libraryChanged,
             this, [this]() {
                 if (!m_currentFile.isEmpty()) onHealthCheck();
+            });
+    connect(m_bibPanel, &paper::BibliographyPanel::bibToolsRequested,
+            this, [this](int tab) {
+                // 预览基于正文源码；先同步编辑器内容，保持「源码唯一真相」。
+                if (m_sourceEditor->toPlainText() != activeModel()->source()) syncFromSource();
+                paper::BibToolsDialog dlg(&m_library, activeModel()->source(),
+                                          m_bibPanel->currentStyleId(), tab, this);
+                connect(&dlg, &paper::BibToolsDialog::queryAccepted,
+                        this, [this](const QStringList& keys, const QString& summary) {
+                            m_bibPanel->showQueryResult(keys, summary);
+                        });
+                connect(&dlg, &paper::BibToolsDialog::libraryMutated,
+                        this, [this]() {
+                            m_bibPanel->refreshLocal();
+                            if (!m_currentFile.isEmpty()) onHealthCheck();
+                        });
+                connect(&dlg, &paper::BibToolsDialog::smartGroupsChanged,
+                        this, [this]() { m_bibPanel->refreshSmartGroups(); });
+                dlg.exec();
             });
     connect(m_sourceEditor, &paper::SourceEditor::citationHover,
             this, &MainWindow::onCitationHover);

@@ -54,6 +54,10 @@ public:
     QString currentStyleId() const;
     /** 当前选中条目的 key，按表格行序返回（供全文查找/复制等复用）。 */
     QStringList selectedKeys() const;
+    /** 把高级检索/智能分组的结果回显到结果列表。 */
+    void showQueryResult(const QStringList& keys, const QString& summary);
+    /** 智能分组集合变化后重建分组树。 */
+    void refreshSmartGroups();
 
 Q_SIGNALS:
     void citationKeysRequested(const QStringList& keys);
@@ -65,6 +69,8 @@ Q_SIGNALS:
     /** 请求主窗口打开样式管理器 / 全文查找等全局功能。 */
     void styleManagerRequested();
     void fullTextRequested();
+    /** 请求主窗口打开文献工具对话框；tab 对应 BibToolsDialog::Tab。 */
+    void bibToolsRequested(int tab);
 
 private Q_SLOTS:
     void onEditEntry();
@@ -72,6 +78,8 @@ private Q_SLOTS:
     void onImportCenter();
     void onExportCenter();
     void onGroupSelected(const QString& groupId);
+    void onSmartGroupSelected(const QString& id);
+    void onBibToolsButton();
     void onEntriesDropped(const QStringList& keys, const QString& groupId);
     void onSortByColumn();
     void onCopyCiteKeys();
@@ -127,6 +135,7 @@ private:
     PaperStudio::Bib::LocalLibrary* m_library = nullptr;
     BibGroupTree* m_groupTree = nullptr;
     QString m_activeGroupId;
+    QString m_activeSmartGroupId;
     QString m_sortField;
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
     QString m_cachePath;

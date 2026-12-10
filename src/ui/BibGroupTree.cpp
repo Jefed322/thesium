@@ -11,6 +11,7 @@ namespace paper {
 namespace {
 constexpr int kRoleGroupId = Qt::UserRole + 1;
 constexpr int kRoleVirtual = Qt::UserRole + 2;
+constexpr int kRoleSmart = Qt::UserRole + 3;
 const QString kAllGroups = QStringLiteral("__all__");
 const QString kUngrouped = QStringLiteral("__ungrouped__");
 const QString kTrash = QStringLiteral("__trash__");
@@ -36,6 +37,11 @@ void BibGroupTree::setGroups(const PaperStudio::Bib::LibraryGroups& groups) {
 }
 
 PaperStudio::Bib::LibraryGroups BibGroupTree::groups() const { return m_groups; }
+
+void BibGroupTree::setSmartGroups(const PaperStudio::Bib::SmartGroupSet& groups) {
+    m_smartGroups = groups;
+    rebuild();
+}
 
 void BibGroupTree::rebuild() {
     const QString selected = currentGroupId();
@@ -77,6 +83,22 @@ void BibGroupTree::rebuild() {
         item->setData(0, kRoleGroupId, node.id);
         item->setFlags(item->flags() | Qt::ItemIsEditable);
     }
+
+    if (!m_smartGroups.groups().isEmpty()) {
+        auto* smartRoot = new QTreeWidgetItem(this);
+        smartRoot->setText(0, QStringLiteral("智能分组"));
+        smartRoot->setData(0, kRoleVirtual, true);
+        smartRoot->setData(0, kRoleGroupId, QStringLiteral("__smart_root__"));
+        smartRoot->setFlags(smartRoot->flags() & ~Qt::ItemIsDropEnabled);
+        for (const auto& group : m_smartGroups.groups()) {
+            auto* smartItem = new QTreeWidgetItem(smartRoot);
+            smartItem->setText(0, group.name);
+            smartItem->setData(0, kRoleGroupId, group.id);
+            smartItem->setData(0, kRoleSmart, true);
+            smartItem->setToolTip(0, group.describe());
+            smartItem->setFlags(smartItem->flags() & ~Qt::ItemIsDropEnabled);
+        }
+    }
     expandAll();
 
     // 恢复选择
@@ -114,6 +136,14 @@ void BibGroupTree::selectAll() {
 
 void BibGroupTree::onCurrentItemChanged(QTreeWidgetItem* current, QTreeWidgetItem*) {
     if (!current) return;
+    if (current->data(0, kRoleSmart).toBool()) {
+        Q_EMIT smartGroupSelected(current->data(0, kRoleGroupId).toString());
+        return;
+    }
+    if (current->data(0, kRoleVirtual).toBool()
+        && current->data(0, kRoleGroupId).toString() == QStringLiteral("__smart_root__")) {
+        return;
+    }
     Q_EMIT groupSelected(currentGroupId());
 }
 
@@ -135,6 +165,7 @@ void BibGroupTree::dropEvent(QDropEvent* event) {
     }
     const QTreeWidgetItem* item = itemAt(event->position().toPoint());
     if (!item) return;
+    if (item->data(0, kRoleSmart).toBool()) return;   // 智能分组成员按规则计算，不接受拖入
     const QString id = item->data(0, kRoleGroupId).toString();
 
     QStringList keys;
@@ -164,6 +195,14 @@ void BibGroupTree::dropEvent(QDropEvent* event) {
 
 void BibGroupTree::contextMenuEvent(QContextMenuEvent* event) {
     QTreeWidgetItem* item = itemAt(event->pos());
+    if (item && item->data(0, kRoleSmart).toBool()) {
+        QMenu menu(this);
+        QAction* manageAction = menu.addAction(QStringLiteral("管理智能分组"));
+        connect(manageAction, &QAction::triggered,
+                this, &BibGroupTree::manageSmartGroupsRequested);
+        menu.exec(event->globalPos());
+        return;
+    }
     QMenu menu(this);
     QAction* createAction = menu.addAction(QStringLiteral("新建分组"));
     connect(createAction, &QAction::triggered, this, &BibGroupTree::createGroupRequested);

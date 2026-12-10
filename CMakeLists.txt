@@ -153,6 +153,7 @@ set(UI_SOURCES
     src/ui/AppSettings.cpp
     src/ui/Theme.cpp
     src/ui/BibliographyPanel.cpp
+    src/ui/BibToolsDialog.cpp
     src/ui/CitationCard.cpp
     src/ui/CitationFixDialog.cpp
     src/ui/NodeEditDialog.cpp
@@ -488,6 +489,12 @@ if(BUILD_TESTING)
     target_link_libraries(test_bib_detail_gui PRIVATE paper_ui paper_bib
         Qt6::Test Qt6::Widgets)
     add_test(NAME bib_detail_gui COMMAND test_bib_detail_gui)
+
+    qt_add_executable(test_bib_tools_gui tests/unit/test_bib_tools_gui.cpp)
+    target_include_directories(test_bib_tools_gui PRIVATE src src/ui src/bibliography)
+    target_link_libraries(test_bib_tools_gui PRIVATE paper_ui paper_bib
+        Qt6::Test Qt6::Widgets)
+    add_test(NAME bib_tools_gui COMMAND test_bib_tools_gui)
 
     qt_add_executable(test_lib_meta_v2 tests/unit/test_lib_meta_v2.cpp)
     target_include_directories(test_lib_meta_v2 PRIVATE src/bibliography)

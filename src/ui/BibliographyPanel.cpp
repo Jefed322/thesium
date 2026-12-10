@@ -6,6 +6,7 @@
 #include "ZoteroConnector.h"
 #include "OnlineAdapters.h"
 #include "BibGroupTree.h"
+#include "BibToolsDialog.h"
 #include "BibEntryEditDialog.h"
 #include "DuplicateDialog.h"
 #include "ImportCenterDialog.h"
@@ -178,6 +179,7 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
     outerSplit->setObjectName(QStringLiteral("bibGroupSplitter"));
     m_groupTree = new BibGroupTree(outerSplit);
     m_groupTree->setGroups(m_library->groups());
+    m_groupTree->setSmartGroups(m_library->smartGroups());
 
     auto* split = new QSplitter(Qt::Vertical, outerSplit);
     split->setObjectName(QStringLiteral("bibDetailSplitter"));
@@ -204,6 +206,10 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
 
     connect(m_groupTree, &BibGroupTree::groupSelected,
             this, &BibliographyPanel::onGroupSelected);
+    connect(m_groupTree, &BibGroupTree::smartGroupSelected,
+            this, &BibliographyPanel::onSmartGroupSelected);
+    connect(m_groupTree, &BibGroupTree::manageSmartGroupsRequested,
+            this, [this]() { Q_EMIT bibToolsRequested(BibToolsDialog::SmartGroups); });
     connect(m_groupTree, &BibGroupTree::entriesDropped,
             this, &BibliographyPanel::onEntriesDropped);
 
@@ -273,6 +279,29 @@ BibliographyPanel::BibliographyPanel(PaperStudio::Bib::LocalLibrary* library,
     manageRow->addWidget(importCenterBtn);
     manageRow->addWidget(exportCenterBtn);
     root->addLayout(manageRow);
+
+    // v6.1.5-endnote.1：文献工具行，接入高级检索 / 智能分组 / 同步校验 / 参考文献预览
+    auto* toolsRow = new QHBoxLayout;
+    struct ToolButton { const char* name; const char* label; int tab; QString tip; };
+    const ToolButton toolButtons[] = {
+        {"bibToolsAdvancedSearch", "高级检索", BibToolsDialog::AdvancedSearch,
+         QStringLiteral("按分组/标签/星级/已读/年份区间/附件等组合条件筛选并排序")},
+        {"bibToolsSmartGroups", "智能分组", BibToolsDialog::SmartGroups,
+         QStringLiteral("创建按规则自动维护成员的智能分组")},
+        {"bibToolsSyncValidate", "同步校验", BibToolsDialog::SyncValidate,
+         QStringLiteral("检测并合并外部 .bib 改动，执行全库体检")},
+        {"bibToolsPreview", "参考文献预览", BibToolsDialog::BibliographyPreview,
+         QStringLiteral("按正文引用顺序生成参考文献列表并标出断链")}
+    };
+    for (const auto& tb : toolButtons) {
+        auto* btn = new QPushButton(QString::fromUtf8(tb.label), this);
+        btn->setObjectName(QString::fromLatin1(tb.name));
+        btn->setProperty("tab", tb.tab);
+        btn->setToolTip(tb.tip);
+        connect(btn, &QPushButton::clicked, this, &BibliographyPanel::onBibToolsButton);
+        toolsRow->addWidget(btn);
+    }
+    root->addLayout(toolsRow);
 
     // 排序行：按字段点击排序（EndNote 列头点击等价）
     auto* sortRow = new QHBoxLayout;
@@ -426,6 +455,22 @@ void BibliographyPanel::refreshLocal() {
     m_sourceCombo->setCurrentIndex(m_sourceCombo->findData(QStringLiteral("local")));
     m_searchEdit->clear();
     QVector<ItemData> items;
+    if (!m_activeSmartGroupId.isEmpty()) {
+        const auto group = m_library->smartGroups().find(m_activeSmartGroupId);
+        const QStringList memberKeys = m_library->smartGroups().keysOf(
+            m_activeSmartGroupId, m_library->allIncludingTrashed());
+        for (const PaperStudio::Bib::BibEntry& e : m_library->all()) {
+            if (!memberKeys.contains(e.key)) continue;
+            ItemData d;
+            d.kind = ItemKind::Local;
+            d.key = e.key;
+            items << d;
+        }
+        fillItems(items, QStringLiteral("智能分组「%1」：%2 条（按规则实时计算）")
+                             .arg(group.name.isEmpty() ? m_activeSmartGroupId : group.name)
+                             .arg(items.size()));
+        return;
+    }
     const bool byGroup = !m_activeGroupId.isEmpty()
         && m_activeGroupId != QStringLiteral("__all__")
         && m_activeGroupId != QStringLiteral("__trash__");
@@ -1065,12 +1110,48 @@ void BibliographyPanel::onExportCenter() {
 
 void BibliographyPanel::onGroupSelected(const QString& groupId) {
     m_activeGroupId = groupId;
+    m_activeSmartGroupId.clear();
     if (groupId == QStringLiteral("__trash__")) {
         fillItems({}, QStringLiteral("回收站：%1 条（使用编辑操作可恢复）")
                        .arg(m_library->trashedEntries().size()));
         return;
     }
     refreshLocal();
+}
+
+void BibliographyPanel::onSmartGroupSelected(const QString& id) {
+    m_activeGroupId.clear();
+    m_activeSmartGroupId = id;
+    refreshLocal();
+}
+
+void BibliographyPanel::onBibToolsButton() {
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button) return;
+    Q_EMIT bibToolsRequested(button->property("tab").toInt());
+}
+
+void BibliographyPanel::showQueryResult(const QStringList& keys, const QString& summary) {
+    m_activeGroupId.clear();
+    m_activeSmartGroupId.clear();
+    QVector<ItemData> items;
+    for (const QString& key : keys) {
+        if (!m_library->get(key)) continue;
+        ItemData d;
+        d.kind = ItemKind::Local;
+        d.key = key;
+        items << d;
+    }
+    fillItems(items, summary);
+}
+
+void BibliographyPanel::refreshSmartGroups() {
+    if (m_groupTree) m_groupTree->setSmartGroups(m_library->smartGroups());
+    if (!m_activeSmartGroupId.isEmpty()
+        && !m_library->smartGroups().contains(m_activeSmartGroupId)) {
+        m_activeSmartGroupId.clear();
+        refreshLocal();
+    }
 }
 
 void BibliographyPanel::onEntriesDropped(const QStringList& keys, const QString& groupId) {

@@ -5,6 +5,7 @@
 #include <QContextMenuEvent>
 
 #include "LibraryGroups.h"
+#include "SmartGroup.h"
 
 class QDropEvent;
 class QDragEnterEvent;
@@ -22,6 +23,9 @@ public:
 
     void setGroups(const PaperStudio::Bib::LibraryGroups& groups);
     PaperStudio::Bib::LibraryGroups groups() const;
+    /** 智能分组（成员按规则实时计算，不接受拖入）。 */
+    void setSmartGroups(const PaperStudio::Bib::SmartGroupSet& groups);
+    PaperStudio::Bib::SmartGroupSet smartGroups() const { return m_smartGroups; }
 
     QString currentGroupId() const;
     void selectAll();
@@ -35,6 +39,10 @@ Q_SIGNALS:
     void createGroupRequested();
     void renameGroupRequested(const QString& id);
     void deleteGroupRequested(const QString& id);
+    /** 选中智能分组节点；id 为该分组的真实 id。 */
+    void smartGroupSelected(const QString& id);
+    /** 请求打开智能分组管理界面。 */
+    void manageSmartGroupsRequested();
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -47,6 +55,7 @@ private Q_SLOTS:
 private:
     void rebuild();
     PaperStudio::Bib::LibraryGroups m_groups;
+    PaperStudio::Bib::SmartGroupSet m_smartGroups;
 };
 
 } // namespace paper
