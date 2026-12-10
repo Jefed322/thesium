@@ -127,6 +127,10 @@ set(BIB_SOURCES
     src/bibliography/csl/CslStyleRepository.cpp
     src/bibliography/csl/CslBblGenerator.cpp
     src/bibliography/csl/CslEngine.cpp
+    src/bibliography/LibraryQuery.cpp
+    src/bibliography/SmartGroup.cpp
+    src/bibliography/BibSync.cpp
+    src/bibliography/BibValidator.cpp
 )
 add_library(paper_bib STATIC ${BIB_SOURCES})
 target_include_directories(paper_bib PUBLIC src/bibliography src/bibliography/online src/bibliography/csl)
@@ -319,6 +323,11 @@ if(BUILD_TESTING)
     target_include_directories(test_bib PRIVATE src src/bibliography src/bibliography/online)
     target_link_libraries(test_bib PRIVATE paper_bib Qt6::Test)
     add_test(NAME bib COMMAND test_bib)
+
+    qt_add_executable(test_bib_manage tests/unit/test_bib_manage.cpp)
+    target_include_directories(test_bib_manage PRIVATE src src/bibliography src/bibliography/online)
+    target_link_libraries(test_bib_manage PRIVATE paper_bib Qt6::Test)
+    add_test(NAME bib_manage COMMAND test_bib_manage)
 
     qt_add_executable(test_mvp tests/unit/test_mvp.cpp)
     target_include_directories(test_mvp PRIVATE src src/bibliography src/bibliography/online)

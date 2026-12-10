@@ -249,4 +249,142 @@ QString CitationService::citationCommandForStyle(const QString& styleId) {
     return authorDate ? QStringLiteral("citep") : QStringLiteral("cite");
 }
 
+// ---------------- 引用编辑与参考文献列表 ----------------
+
+QPair<QString, int> CitationService::updateCitation(const QString& source,
+                                                    const CiteOccurrence& occurrence,
+                                                    const QStringList& addKeys,
+                                                    const QStringList& removeKeys) {
+    // 校验 occurrence 仍然对应当前源码，避免拿过期位置改坏文档。
+    // 不直接比对 display()：原源码可能写成 \cite{a, b}，与规范化文本不等。
+    if (occurrence.start < 0 || occurrence.end > source.size() || occurrence.start >= occurrence.end) {
+        return {source, occurrence.start};
+    }
+    bool matched = false;
+    for (const CiteOccurrence& occ : scanCitations(source)) {
+        if (occ.start == occurrence.start && occ.end == occurrence.end) {
+            matched = true;
+            break;
+        }
+    }
+    if (!matched) return {source, occurrence.start};
+
+    QStringList keys = occurrence.keys;
+    for (const QString& raw : removeKeys) {
+        const QString k = raw.trimmed();
+        if (k.isEmpty()) continue;
+        keys.removeAll(k);
+    }
+    for (const QString& raw : addKeys) {
+        const QString k = raw.trimmed();
+        if (k.isEmpty() || keys.contains(k)) continue;
+        keys << k;
+    }
+
+    if (keys.isEmpty()) {
+        // 清空后不留下 \cite{} 空命令——直接整条移除。
+        return {source.left(occurrence.start) + source.mid(occurrence.end), occurrence.start};
+    }
+
+    const QString text = QStringLiteral("\\") + occurrence.command + QChar('{')
+                         + keys.join(QChar(',')) + QChar('}');
+    return {source.left(occurrence.start) + text + source.mid(occurrence.end),
+            occurrence.start + text.size() - 1};
+}
+
+QPair<QString, int> CitationService::removeKeyFromCitations(const QString& source,
+                                                            const QString& key) {
+    const QString target = key.trimmed();
+    if (target.isEmpty()) return {source, 0};
+
+    // 从后往前替换，避免前面的替换让后面的偏移失效。
+    QList<CiteOccurrence> occurrences = scanCitations(source);
+    int changed = 0;
+    QString result = source;
+    for (int i = occurrences.size() - 1; i >= 0; --i) {
+        const CiteOccurrence& occ = occurrences.at(i);
+        if (!occ.keys.contains(target)) continue;
+        const auto updated = updateCitation(result, occ, {}, {target});
+        result = updated.first;
+        ++changed;
+    }
+    return {result, changed};
+}
+
+QPair<QString, int> CitationService::renameKeyInCitations(const QString& source,
+                                                          const QString& oldKey,
+                                                          const QString& newKey) {
+    const QString from = oldKey.trimmed();
+    const QString to = newKey.trimmed();
+    if (from.isEmpty() || to.isEmpty() || from == to) return {source, 0};
+
+    QList<CiteOccurrence> occurrences = scanCitations(source);
+    int changed = 0;
+    QString result = source;
+    for (int i = occurrences.size() - 1; i >= 0; --i) {
+        const CiteOccurrence& occ = occurrences.at(i);
+        if (!occ.keys.contains(from)) continue;
+        QStringList keys = occ.keys;
+        for (QString& k : keys) {
+            if (k == from) k = to;
+        }
+        const QString text = QStringLiteral("\\") + occ.command + QChar('{')
+                             + keys.join(QChar(',')) + QChar('}');
+        result = result.left(occ.start) + text + result.mid(occ.end);
+        ++changed;
+    }
+    return {result, changed};
+}
+
+CitationService::CitedBibliography CitationService::collectCited(const QString& source,
+                                                                 const LocalLibrary& library) {
+    CitedBibliography out;
+    QStringList ordered;
+    for (const CiteOccurrence& occ : scanCitations(source)) {
+        for (const QString& raw : occ.keys) {
+            const QString key = raw.trimmed();
+            if (key.isEmpty() || ordered.contains(key)) continue;
+            ordered << key;
+        }
+    }
+
+    QSet<QString> citedSet;
+    for (const QString& key : ordered) {
+        citedSet.insert(key);
+        if (const BibEntry* e = library.get(key)) {
+            out.entries << *e;
+        } else {
+            out.missingKeys << key;
+        }
+    }
+
+    for (const BibEntry& e : library.all()) {
+        if (!citedSet.contains(e.key)) out.uncitedKeys << e.key;
+    }
+    out.uncitedKeys.sort();
+    return out;
+}
+
+CitationService::BibliographyPreview CitationService::bibliographyPreview(const QString& source,
+                                                                          const LocalLibrary& library,
+                                                                          const QString& styleId,
+                                                                          const FormatOptions& options) {
+    BibliographyPreview preview;
+    const CitedBibliography cited = collectCited(source, library);
+    preview.missingKeys = cited.missingKeys;
+    preview.entryCount = cited.entries.size();
+
+    QStringList lines;
+    for (int i = 0; i < cited.entries.size(); ++i) {
+        lines << CitationFormatter::format(cited.entries.at(i), styleId, i + 1, options);
+    }
+    preview.text = lines.join(QStringLiteral("\n"));
+
+    if (!cited.missingKeys.isEmpty()) {
+        preview.text += QStringLiteral("\n\n%% 断链引用（库中无此条目）：%1")
+                            .arg(cited.missingKeys.join(QStringLiteral(", ")));
+    }
+    return preview;
+}
+
 } // namespace PaperStudio::Bib

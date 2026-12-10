@@ -1,5 +1,17 @@
 # Thesium 变更记录
 
+## 6.1.5-endnote.1 文献管理增强（2026-12-10）
+
+以 EndNote 核心能力融合 LaTeX 文献工作流为目标，新增 4 个纯逻辑模块并加固文献库 I/O：
+
+- **LibraryQuery**：字段前缀语法（`author:` / `year:` / `tag:` / `doi:` …）、多短语 All/Any/精确短语、分组/标签/星级/已读/年份区间/附件/回收站筛选与 7 种排序。
+- **SmartGroup**：EndNote 式智能分组，13 字段 × 11 运算符，规则持久化在 `.paper-meta.json`，成员实时计算不落盘。
+- **BibSync**：外部 `.bib` 修改检测（size / mtime / SHA-256 三级指纹）与三方合并；冲突一律保留内存版本并上报，不做猜测合并。
+- **BibValidator**：引用键 / DOI / 年份 / 页码 / 卷期 / 类型 / 附件校验，Info / Warning / Error 分级。
+- **LocalLibrary**：`load()` 区分文件缺失与读取失败（失败不再静默返回空库）；`saveChecked()` 原子写 + `.bak` 备份 + 错误上报；`add()` 新增 key 冲突策略（默认改名而非静默覆盖）；新增标签 CRUD、外部变更检测与合并。
+- **CitationService**：`updateCitation` 增删已有引用 key（清空后整条移除）、`removeKeyFromCitations`、`renameKeyInCitations`、`collectCited`、`bibliographyPreview`（按引用顺序、断链可见）。
+- **验证**：Qt 6.12.1 / MinGW 16.2 全量编译通过（161/161）；新增 `test_bib_manage` 约 30 用例；原仓库存在中文路径下 moc 失败的问题，需在纯英文路径构建。
+
 ## 6.1.5 接入本机 TeX 发行版（2026-12-09）
 
 实机反馈：「电脑本地装了 TeX，但 Thesium 只会用内置 Tectonic，首次编译要下 2.8 GB 宏包」。

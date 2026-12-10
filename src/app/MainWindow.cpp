@@ -662,8 +662,20 @@ void MainWindow::applyLibraryScope() {
 
 void MainWindow::setupLibrary() {
     const PaperStudio::Bib::LibraryState state = m_library.load();
-    if (!state.issues.isEmpty()) {
+    // 注意：setupLibrary() 在 createLayout() 之前调用，此时 m_bibPanel 尚未创建，
+    // 任何面板调用都必须先判空，否则启动即崩溃。
+    if (!state.error.isEmpty()) {
+        // 读取失败时保留内存现状并明确告知，绝不能让用户以为「库是空的」后覆盖原文件。
+        setStatus(QStringLiteral("文献库读取失败：%1").arg(state.error));
+        if (m_bibPanel) {
+            m_bibPanel->setHealthHint(QStringLiteral("文献库读取失败：%1").arg(state.error));
+        }
+        return;
+    }
+    if (!state.issues.isEmpty() && m_bibPanel) {
         // 解析问题不阻塞启动，等待用户在文献面板中处理。
+        m_bibPanel->setHealthHint(
+            QStringLiteral("文献库有 %1 处解析提示，可在文献面板查看").arg(state.issues.size()));
     }
     ensureSeedEntries();
 }
@@ -837,12 +849,22 @@ void MainWindow::createActions() {
             PaperStudio::Bib::parseBib(QString::fromUtf8(f.readAll()));
         f.close();
         int added = 0;
+        int renamed = 0;
         for (const PaperStudio::Bib::BibEntry& e : parsed.entries) {
-            if (m_library.add(e).action == QStringLiteral("added")) ++added;
+            const QString action = m_library.add(e).action;
+            if (action == QStringLiteral("added")) ++added;
+            if (action == QStringLiteral("renamed")) ++renamed;
         }
-        m_library.save();
+        QString saveError;
+        if (!m_library.saveChecked(&saveError)) {
+            setStatus(QStringLiteral("导入已载入内存，但保存失败：%1").arg(saveError));
+            return;
+        }
         m_bibPanel->refreshLocal();
-        setStatus(QStringLiteral("导入 %1 条，新增 %2 条").arg(parsed.entries.size()).arg(added));
+        setStatus(renamed > 0
+                      ? QStringLiteral("导入 %1 条，新增 %2 条，%3 条因引用键冲突已改名")
+                            .arg(parsed.entries.size()).arg(added).arg(renamed)
+                      : QStringLiteral("导入 %1 条，新增 %2 条").arg(parsed.entries.size()).arg(added));
         onHealthCheck();
     });
     fileMenu->addSeparator();

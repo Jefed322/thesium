@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BibEntry.h"
+#include "CitationFormatter.h"
 #include "LocalLibrary.h"
 
 #include <QHash>
@@ -55,6 +56,51 @@ QHash<QString, QString> citationLabels(const QString& source,
                                        const QString& styleId);
 /** 给定样式应使用的 LaTeX 引用命令：数字制 cite，著者-出版年制 citep。 */
 QString citationCommandForStyle(const QString& styleId);
+
+// ---------------- 引用编辑与参考文献列表 ----------------
+
+/**
+ * 编辑一处已存在的引用：增删 key。
+ * removeKeys 优先于 addKeys；去重后若结果为空，整条 \cite{...} 被移除。
+ * 返回 {新源码, 新光标位置}；occurrence 不匹配当前源码时原样返回。
+ */
+QPair<QString, int> updateCitation(const QString& source, const CiteOccurrence& occurrence,
+                                   const QStringList& addKeys,
+                                   const QStringList& removeKeys = {});
+
+/** 从全文所有引用中移除指定 key；返回新源码与被改动的引用处数。 */
+QPair<QString, int> removeKeyFromCitations(const QString& source, const QString& key);
+
+/** 全文重命名引用键（配合 LocalLibrary::renameKey 使用）。返回 {新源码, 改动处数}。 */
+QPair<QString, int> renameKeyInCitations(const QString& source,
+                                         const QString& oldKey, const QString& newKey);
+
+struct CitedBibliography {
+    /** 按正文首次出现顺序排列、且在库中存在的条目。 */
+    QList<BibEntry> entries;
+    /** 正文引用了但库里没有的 key（保持首次出现顺序）。 */
+    QStringList missingKeys;
+    /** 库里有但正文没引用的 key（升序）。 */
+    QStringList uncitedKeys;
+};
+
+/** 按正文引用顺序收集参考文献，供格式化预览与 .bbl 预渲染使用。 */
+CitedBibliography collectCited(const QString& source, const LocalLibrary& library);
+
+struct BibliographyPreview {
+    QString text;                 // 纯文本参考文献列表
+    QStringList missingKeys;      // 断链 key
+    int entryCount = 0;
+    bool ok() const { return missingKeys.isEmpty(); }
+};
+
+/**
+ * 生成「按引用顺序编号」的参考文献列表预览。
+ * styleId 决定每条的排版；options 透传给 CitationFormatter（GB/T 细节）。
+ */
+BibliographyPreview bibliographyPreview(const QString& source, const LocalLibrary& library,
+                                        const QString& styleId,
+                                        const FormatOptions& options = FormatOptions());
 
 } // namespace CitationService
 } // namespace PaperStudio::Bib
