@@ -28,6 +28,7 @@ Windows 优先、Qt 6 C++ 纯原生的论文写作工具。核心特性为**内�
 | MVP 集成 | **已完成** | 文献面板 + 编译 + PDF 预览闭环；报告 `MVP_REPORT.md` |
 | v6.1.0 EndNote + TeXstudio 综合集成 | **已验证** | EndNote 等价能力（分组/星级/查重/导入导出过滤器/PDF 导入/开放全文/样式管理/GB-T 细节）+ TeXstudio 完整 IDE 能力（AST 高亮/补全/折叠/实时诊断/正则查找/列选多光标/符号面板/命令向导/宏与片段/快捷键映射/引擎配置档案）；全量 ctest 59/59 |
 | v6.1.1 预览首面与排版模式修复 | **已验证** | 修复 `QPdfDocument` 0-based 索引导致的 PDF 首面缺失/末页空白；模式更名「代码模式 / 排版模式」；修复排版模式 Office 快捷键、居中对齐、居中后段落重复、选区末字符丢失与撤销/重做；全量 ctest 60/60 |
+| v6.1.6 暗色主题 + 命令向导 2.0 | **已发布** | 亮/暗/跟随系统三态主题（设置页即时切换、持久化、全界面覆盖）；命令向导四页签原生融合（表格/图片导入与 LaTeX 转换、公式编辑与结构模板、文献勾选引用），90 个带中文注释的符号；零新增依赖，66/66 测试通过，三平台 CI 全绿 |
 | v6.1.5 接入本机 TeX 发行版 | **已验证** | 「外部 XeLaTeX」做成完整方案：设置页/自检窗口一键检测本机 TeX Live 与 MiKTeX 并识别版本、自动多趟编译与 biber/bibtex、`-file-line-error` 行号定位、自检按引擎档案分支（宏包库/输出目录/文献工具）、Tectonic 专属配置按档案联动隐藏；本机 TeX Live 2026 实测中文编译成功；全量 ctest 63/63 |
 | v6.1.4 首启引导页与引擎自检 | **已验证** | 首启四选一（新建/打开/模板/示例）+ 最近文件 + 引擎状态，不再自动塞示例文档；编译菜单「引擎自检…」逐项检查引擎/版本/缓存可写性/宏包/网络/磁盘，支持一键修复与预下载宏包；编译前预检引擎缺失直接进自检；全量 ctest 63/63 |
 | v6.1.3 实机体验报告第二批 | **已验证** | 命令行/关联打开不再塌成 160×28、模式按钮单一状态源自愈、Ribbon 内容区 96 px 且组内超 6 项折叠、首次编译四阶段进度与取消、宏包缓存/镜像/离线配置、编译菜单补齐（停止/日志/清理/引擎设置）、三种布局各自记住尺寸、install.ps1 写入 `设置→应用` 卸载项与 `.tex` 关联；全量 ctest 61/61 |
@@ -142,8 +143,8 @@ S3 原型依赖 `requests`、`pypinyin`（`pip install requests pypinyin`）；C
 普通用户直接下载 [Releases](https://github.com/Jefed322/thesium/releases/latest) 里的 `Thesium-<版本>-portable.zip` 即可。自行构建打包：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File packaging\windows\build_package.ps1 -Version 6.1.5
-# 解压 Thesium-6.1.5-portable.zip 后（可选，注册文件关联与卸载项）：
+powershell -ExecutionPolicy Bypass -File packaging\windows\build_package.ps1 -Version 6.1.6
+# 解压 Thesium-6.1.6-portable.zip 后（可选，注册文件关联与卸载项）：
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 

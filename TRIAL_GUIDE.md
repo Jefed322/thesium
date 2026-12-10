@@ -1,12 +1,12 @@
-# Thesium 真实用户试用指南（v6.1.5）
+# Thesium 真实用户试用指南（v6.1.6）
 
 > 面向首批试用者：无需编译，解压即用。请把试用中发现的问题按文末模板反馈。
 >
-> 品牌更名说明：产品展示名已由 PaperStudio 改为 **Thesium**（2026-11-28）；当前版本 6.1.5，历史包 `Thesium-5.1.0-portable.zip` 仍可下载，环境变量与配置目录保持 `PAPERSTUDIO_*` 兼容。
+> 品牌更名说明：产品展示名已由 PaperStudio 改为 **Thesium**（2026-11-28）；当前版本 6.1.6，历史包 `Thesium-5.1.0-portable.zip` 仍可下载，环境变量与配置目录保持 `PAPERSTUDIO_*` 兼容。
 
 ## 一、拿到什么
 
-一个 ZIP：`Thesium-6.1.5-portable.zip`（约 88MB），内含：
+一个 ZIP：`Thesium-6.1.6-portable.zip`（约 89MB），内含：
 
 - `Thesium.exe`：Qt 6 原生论文编辑器（无需预装 Qt）
 - `tools/tectonic/msvc/tectonic.exe`：LaTeX 编译器（无需预装 TeX Live）
@@ -15,6 +15,8 @@
   加 `-NoShortcuts` 可跳过桌面/开始菜单快捷方式，`-NoAssociateTex` 跳过关联
 - `paperstudio_verify.exe`：真实联调自检工具（local / webdav / s3 / update）
 - `docs/`：许可证、打包说明、验收清单、各版本报告
+
+> 6.1.6 新增：设置 → 常规 → 界面主题（浅色/暗色/跟随系统）；「插入 → 命令向导」提供表格、图片、公式、引用四页签，均可生成 LaTeX。
 
 ## 二、最低环境
 
