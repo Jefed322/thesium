@@ -42,10 +42,14 @@ set(CORE_SOURCES
     src/core/RevisionCodec.cpp
     src/core/TableAst.cpp
     src/core/MathAst.cpp
+    src/core/WizardData.cpp
+    src/core/XlsxReader.cpp
 )
 add_library(paper_core STATIC ${CORE_SOURCES})
 target_include_directories(paper_core PUBLIC src/core)
 target_link_libraries(paper_core PUBLIC Qt6::Core Qt6::Gui)
+# XlsxReader 使用 Qt 内置 QZipReader（私有头文件，符号从 Qt6Core 导出）
+target_link_libraries(paper_core PRIVATE Qt6::CorePrivate)
 
 # ---------------- 任务 / 多文档工作区（v5.6） ----------------
 add_library(paper_task STATIC
@@ -286,6 +290,12 @@ target_include_directories(demo_capture2 PRIVATE src src/shell)
 target_link_libraries(demo_capture2 PRIVATE paper_core paper_editor paper_compile paper_preview paper_bib paper_ui paper_shell paper_persist paper_sync paper_update paper_task paper_render
     Qt6::Widgets Qt6::Pdf Qt6::Network Qt6::Sql Qt6::Concurrent Qt6::PrintSupport)
 target_link_libraries(demo_capture2 PRIVATE paper_convert)
+
+# ---------------- 命令向导真实组件截图工具（非产品依赖） ----------------
+qt_add_executable(wizard_capture tools/wizard_capture/main.cpp)
+set_target_properties(wizard_capture PROPERTIES WIN32_EXECUTABLE FALSE)
+target_include_directories(wizard_capture PRIVATE src src/core src/ui)
+target_link_libraries(wizard_capture PRIVATE paper_core paper_ui Qt6::Widgets)
 
 # ---------------- 测试 ----------------
 include(CTest)
@@ -534,6 +544,15 @@ if(BUILD_TESTING)
     target_link_libraries(test_editor_interaction_gui PRIVATE paper_editor paper_ui
         Qt6::Test Qt6::Widgets)
     add_test(NAME editor_interaction_gui COMMAND test_editor_interaction_gui)
+
+    qt_add_executable(test_command_wizard_gui tests/unit/test_command_wizard_gui.cpp)
+    set_target_properties(test_command_wizard_gui PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_include_directories(test_command_wizard_gui PRIVATE src src/core src/ui)
+    target_compile_definitions(test_command_wizard_gui PRIVATE
+        TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+    target_link_libraries(test_command_wizard_gui PRIVATE paper_core paper_ui
+        Qt6::Test Qt6::Widgets)
+    add_test(NAME command_wizard_gui COMMAND test_command_wizard_gui)
 
     qt_add_executable(test_editor_macros tests/unit/test_editor_macros.cpp)
     target_include_directories(test_editor_macros PRIVATE src/editor)

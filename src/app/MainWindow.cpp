@@ -3609,6 +3609,20 @@ void MainWindow::onSymbolPanel() {
 
 void MainWindow::onCommandWizard() {
     paper::CommandWizardDialog dialog(this);
+    // 注入当前文档目录（图片相对路径基准）与文献库快照（引用页）
+    if (!m_currentFile.isEmpty())
+        dialog.setBaseDirectory(QFileInfo(m_currentFile).absoluteDir().absolutePath());
+    QVector<paper::WizardCiteItem> citeItems;
+    const auto entries = m_library.all();
+    for (const auto& entry : entries) {
+        paper::WizardCiteItem item;
+        item.key = entry.key;
+        const QString title = entry.title();
+        item.title = title.size() > 28 ? title.left(28) + QStringLiteral("…") : title;
+        item.year = entry.year();
+        citeItems.append(item);
+    }
+    dialog.setCiteEntries(citeItems);
     if (dialog.exec() != QDialog::Accepted) return;
     if (m_primarySourceEditor) {
         m_primarySourceEditor->insertPlainText(dialog.generatedLatex());

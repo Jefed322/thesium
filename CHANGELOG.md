@@ -1,5 +1,17 @@
 # Thesium 变更记录
 
+## 6.1.5-wizard 命令向导 2.0 原生融合（2026-12-10）
+
+把原型四页签能力全部落进正式软件，零新增运行时依赖：
+
+- **架构**：新增 `WizardData`（四类 LaTeX 生成 + CSV/TSV/粘贴解析）与 `XlsxReader`（Qt 内置 ZIP/XML 读取 .xlsx）两个纯逻辑模块，下沉 `paper_core`；UI 只做交互，依赖单向。架构设计与 ADR 见 `docs/COMMAND_WIZARD_ARCHITECTURE.md`。
+- **命令向导**：`CommandWizardDialog` 重写为四页签——表格文件/粘贴导入与数据预览、图片文件选择与缩略图 + 相对路径、公式自由 LaTeX 输入 + 12 结构模板 + 16 可点击符号 + MathAst 结构树、文献库勾选生成 `\cite{}`；保留 `generatedLatex()` / `regenerate()` 与旧对象名，旧 GUI 用例无需改写。
+- **符号面板**：8 类共 90 个符号，按钮直接显示字形、LaTeX 命令与中文注释，支持按名称/命令/注释搜索；旧的 4 类 `symbols()` 接口兼容。
+- **UI 优化**：按 ui-design-optimizer 五阶段审计与改版；真实 Qt 截图修复符号注释不可见、公式符号条静态、空表生成空行、引用芯片乱码四项缺陷。报告见 `docs/COMMAND_WIZARD_UI_REPORT.md`。
+- **公式引擎**：按用户确认采用原生实现，未引入 WebEngine / MathLive，便携包体积不变。
+- **验证**：Qt 6.8.3 / MinGW 13.1 全量构建通过；新增 `command_wizard_gui` 8 用例，65/65 测试可执行文件通过；真实组件截图 4 页签 + 符号面板，中文可读、无重叠。
+- **版本**：CMake 版本仍为 6.1.5，`6.1.5-wizard` 为文档标识，不影响安装包名与 CI 产物。
+
 ## 6.1.5-endnote.2 文献工具接入界面（2026-12-10）
 
 承接 6.1.5-endnote.1 的后端能力，补齐交付说明中「已纳入后端、尚无 UI 入口」的四项界面缺口：

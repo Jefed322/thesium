@@ -636,3 +636,74 @@ QTableWidget#engineCheckTable QHeaderView::section {
     background: #F8FAFC; border: none; border-bottom: 1px solid #E2E8F0;
     padding: 6px 8px; color: #475569; font-weight: 600;
 }
+
+/* ---------- 命令向导（6.1.5-wizard） ---------- */
+QDialog#commandWizardDialog { background: #F8FAFC; }
+QLabel#wizardTitle { font-size: 15pt; font-weight: 600; color: #0F172A; }
+QLabel#wizardSubtitle { color: #64748B; }
+QTabWidget#wizardTabs::pane { border: 1px solid #E2E8F0; border-radius: 8px; background: #FFFFFF; }
+QTabWidget#wizardTabs QTabBar::tab {
+    padding: 8px 18px; color: #64748B; background: transparent;
+    border: 1px solid transparent; border-bottom: 2px solid transparent;
+}
+QTabWidget#wizardTabs QTabBar::tab:selected {
+    color: #1D4ED8; font-weight: 600; border-bottom-color: #2563EB;
+}
+QTabWidget#wizardTabs QTabBar::tab:hover { color: #1E293B; background: #F1F5F9; }
+QLabel#wizardResultLine {
+    background: #EFF6FF; color: #1D4ED8; border-radius: 6px; padding: 6px 10px;
+}
+QLabel#wizardNote { color: #64748B; font-size: 9pt; }
+QLabel#wizardSectionTitle { font-weight: 600; color: #334155; }
+QTableWidget#wizardTablePreview {
+    background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px;
+    gridline-color: #E2E8F0;
+}
+QTableWidget#wizardTablePreview QHeaderView::section {
+    background: #F8FAFC; border: none; border-bottom: 1px solid #E2E8F0;
+    padding: 6px 8px; color: #475569; font-weight: 600;
+}
+QPlainTextEdit#wizardTableCode, QPlainTextEdit#wizardImageCode,
+QPlainTextEdit#wizardFormulaCode, QPlainTextEdit#wizardCiteCode {
+    background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px;
+    font-family: "Cascadia Mono", Consolas, monospace; font-size: 9pt;
+    color: #1E293B; padding: 8px;
+}
+QPlainTextEdit#wizardFormulaInput {
+    background: #FFFFFF; border: 1px solid #BFDBFE; border-radius: 6px;
+    font-family: "Cascadia Mono", Consolas, monospace; font-size: 10pt; padding: 8px;
+}
+QPushButton#wizardTableConvert, QPushButton#wizardImageConvert,
+QPushButton#wizardFormulaConvert, QPushButton#wizardCiteConvert,
+QPushButton#wizardInsert {
+    background: #2563EB; color: #FFFFFF; border: 1px solid #2563EB;
+    border-radius: 6px; padding: 7px 16px; font-weight: 600;
+}
+QPushButton#wizardTableConvert:hover, QPushButton#wizardImageConvert:hover,
+QPushButton#wizardFormulaConvert:hover, QPushButton#wizardCiteConvert:hover,
+QPushButton#wizardInsert:hover { background: #1D4ED8; border-color: #1D4ED8; }
+QPushButton#wizardMathButton, QPushButton#wizardSymbolButton {
+    background: #FFFFFF; color: #334155; border: 1px solid #E2E8F0;
+    border-radius: 5px; padding: 5px 8px; min-height: 22px;
+}
+QPushButton#wizardMathButton:hover, QPushButton#wizardSymbolButton:hover {
+    background: #EFF6FF; border-color: #BFDBFE; color: #1D4ED8;
+}
+QLabel#wizardImagePreview {
+    background: #F8FAFC; border: 1px dashed #CBD5E1; border-radius: 6px; color: #94A3B8;
+}
+QLabel#wizardCiteChips { color: #1D4ED8; background: #EFF6FF; border-radius: 6px; padding: 6px 10px; }
+QListWidget#wizardCiteList { border: 1px solid #E2E8F0; border-radius: 6px; }
+QLabel#wizardStatus { color: #64748B; }
+
+/* ---------- 符号面板 ---------- */
+QWidget#symbolPanel { background: #FFFFFF; }
+QLineEdit#symbolSearch {
+    border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 10px; background: #FFFFFF;
+}
+QPushButton#symbolButton {
+    background: #FFFFFF; color: #334155; border: 1px solid #E2E8F0;
+    border-radius: 6px; padding: 6px 8px; font-size: 9pt;
+}
+QPushButton#symbolButton:hover { background: #F5F3FF; border-color: #DDD6FE; color: #6D28D9; }
+QLabel#symbolHint { color: #94A3B8; font-size: 9pt; }
